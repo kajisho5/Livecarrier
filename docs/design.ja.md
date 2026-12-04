@@ -433,6 +433,29 @@ docs             設計書、検証の記録、リリースノート
 - スリープ防止は #12、閉じるときの確認は #12、記録の形は #13 で作る。それまでは、窓を閉じても送出役は送り続ける
 - 根拠：https://learn.microsoft.com/windows/win32/procthread/job-objects 、https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-createnamedpipea 、https://learn.microsoft.com/windows/win32/ipc/named-pipe-security-and-access-rights 、https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getnamedpipeserverprocessid （2026-12-04 確認）
 
+### 10.2 機器の一覧（#9、2026-12-04 に決定）
+
+入力に使える機器と、機器が出せる解像度・コマ数を、同梱の FFmpeg に出させて読む。読み取りと判断は `crates/core/src/devices.rs`、FFmpeg の起動は `crates/sender/src/devices.rs` が受け持つ。
+
+- 一覧は窓が取る。送出役の処理の中では動かさない。一覧のたびに FFmpeg を起動し、出し終えたら終わらせる。1回の起動は 15 秒で打ち切る。起動の前に、送出と同じように同梱の FFmpeg の指紋を確かめる
+- 送出役が「何も送っていない」と答えたときだけ取る。送っている最中や、送出役の状態が分からないときは取らず、理由を付けて「分からない」と返す。一覧のために機器を開くと、送っている映像を乱すおそれがあるため。一覧を取っているあいだに送出を始めない決まりは、開始の操作と合わせて #11 で作る
+- 「分からない」と「ない」を分ける。FFmpeg の出力を最後まで読めたと確かめられないとき（入力を開こうとして終わったときの行 `Error opening input file …` が出ていないとき）、読めない行があったときは「分からない」とする
+- FFmpeg のログの各行に重さを付け、同じ行をまとめないようにする（`-loglevel repeat+level+info`）
+- Windows（dshow）
+  - 機器は `-list_devices true` で出させる。機器は「Alternative name」で選ぶ。同じ名前の機器が2つあっても見分けられる
+  - 映像の機器ごとに `-list_options true -i video=<Alternative name>` で形を出させる。形は中身の種類（`pixel_format`・`vcodec`）、大きさの範囲、コマ数の範囲で持つ
+  - FFmpeg は、機器が1つもないときも数えられなかったときも同じ文（`Could not enumerate … devices (or none found).`）を出す。このときは「ない」とせず「分からない」とする。映像の機器を数えられなかったときは、映像の機器が持つ音声が抜けているかもしれないので、音声の一覧も「分からない」とする
+  - 音声の一覧には音声の機器のほかに、音声も出す映像の機器も入れる。FFmpeg は `audio=` の名前を両方から探す
+  - 種類を読めなかった機器（`(none)`）は映像にも音声にも入れず、別に返す。ほかのアプリが使っている機器がここに入ることもある
+- macOS（avfoundation）
+  - 機器は `-list_devices true` で出させる。見出しが2つとも出て、最後まで読めたときの空の一覧は「ない」とする。macOS の FFmpeg には数えられなかったときの文がないため
+  - avfoundation には形を一覧にする設定がない。そこで、どの機器にもない大きさ（`-video_size 1x1`）を頼み、FFmpeg が断るときに出す「対応している形」（`Supported modes:`）を読む。出力のファイルを渡さないので、もし頼んだ大きさが通っても、FFmpeg は機器を開いたあとすぐに終わる
+  - 形を聞くときは機器を一覧の番号で開く。聞く前と後で一覧が変わっていたら、一覧ぜんぶを「分からない」とする
+  - 画面の取り込み（`Capture screen N`）は、キャプチャ機器ではないので形を聞かない
+  - macOS の FFmpeg は、頼んだ大きさが形と同じで、頼んだコマ数と形のコマ数の上限の差が 0.01 未満のときだけ受け付ける
+- 未確認：実機のキャプチャ機器での出力（#19）。macOS でカメラの利用を許可していないときの出力
+- 根拠：https://ffmpeg.org/ffmpeg-devices.html （dshow、avfoundation）、https://ffmpeg.org/ffmpeg.html （`-loglevel` の `repeat`・`level`）、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/libavdevice/dshow.c 、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/libavdevice/avfoundation.m 、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/fftools/ffmpeg_opt.c （2026-12-04 確認）
+
 ## 11. 確かめ方
 
 - 中核：機材なしでテストできる（読み取りは実物の出力を写した見本で試す）。

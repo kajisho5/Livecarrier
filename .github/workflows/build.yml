@@ -222,6 +222,17 @@ jobs:
           if "target/release/examples/check_ffmpeg$EXT" changed-ffmpeg ${{ matrix.target }}; then
             echo "a changed FFmpeg was accepted"; exit 1
           fi
+      - name: List the devices with the bundled FFmpeg
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          # FFmpeg の出力と読み取った一覧をそのまま残す（#9。記録は docs/verification/2026-12-devices.md）
+          "target/release/examples/list_devices$EXT" "target/release/ffmpeg$EXT" | tee devices.txt
+          result=$(grep '^devices: ' devices.txt) || { echo "no list was written"; exit 1; }
+          # 同梱の FFmpeg が断られていない。出力を最後まで読めて、読めない行がない
+          for bad in '"kind":"ffmpeg"' '"kind":"not_run"' '"kind":"incomplete"' '"kind":"unreadable"'; do
+            if printf '%s' "$result" | grep -qF "$bad"; then echo "unexpected: $bad"; exit 1; fi
+          done
       - name: Run
         env:
           EXT: ${{ matrix.ext }}
