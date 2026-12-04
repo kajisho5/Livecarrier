@@ -26,16 +26,18 @@
   --color-on-amber: #1b1300;
   --color-red: #ff4d4d;
   --color-on-red: #ffffff;
+  /* 配信先の行の下の線（送れた時間）。見本 L1・L2 から取った値 */
+  --color-trail: #9b9c9d;
 
   /* 4. 書体。英数字は IBM Plex Sans、日本語は IBM Plex Sans JP、大きな数字は Condensed */
   --font-sans: "IBM Plex Sans", "IBM Plex Sans JP", system-ui, sans-serif;
   --font-condensed: "IBM Plex Sans Condensed", "IBM Plex Sans JP", system-ui, sans-serif;
 
-  /* 5. 線。流れている・つなぎ直し中・止まったは 3px、動いていないは 2px */
+  /* 5. 線。流れている・つなぎ直し中・止まったは 3px、動いていないは 2px。破線と点線の間隔は見本 L1・L3 に合わせた */
   --line-width: 3px;
   --line-width-idle: 2px;
-  --line-dash: 10 8;
-  --line-dot: 2 6;
+  --line-dash: 6 4;
+  --line-dot: 2 2;
 
   /* 6. 印の丸の直径 */
   --mark-size: 26px;

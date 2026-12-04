@@ -17,6 +17,12 @@ pub fn jst(t: SystemTime) -> String {
     )
 }
 
+/// 画面に出す日本時間の時と分（`9:41`、`21:05`）。`ms` は 1970 年からのミリ秒。
+pub fn jst_hm(ms: u64) -> String {
+    let rest = (ms / 1000 + 9 * 3600) % 86_400;
+    format!("{}:{:02}", rest / 3600, rest % 3600 / 60)
+}
+
 /// 1970-01-01 からの日数を、年・月・日にする（グレゴリオ暦）。
 /// http://howardhinnant.github.io/date_algorithms.html の civil_from_days。
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -50,5 +56,13 @@ mod tests {
         assert_eq!(jst(at(1_709_132_400, 0)), "2024-02-29T00:00:00.000+09:00");
         // 2026-12-31T15:30:00Z は日本時間で 2027-01-01
         assert_eq!(jst(at(1_798_731_000, 0)), "2027-01-01T00:30:00.000+09:00");
+    }
+
+    #[test]
+    fn hours_and_minutes_are_japan_time() {
+        // 2026-12-04T00:41:00Z は日本時間の 9:41
+        assert_eq!(jst_hm(1_796_344_860_000), "9:41");
+        // 2026-12-04T12:05:30Z は 21:05
+        assert_eq!(jst_hm(1_796_385_930_000), "21:05");
     }
 }

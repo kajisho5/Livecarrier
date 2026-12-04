@@ -1,0 +1,243 @@
+// 送出の画面（見本 L1・L2・L3・L8）。1200×760 の図として描き、窓の大きさに合わせて拡大・縮小する。
+// 何を出すかは中核が決める（`Screen`）。ここでは位置と言葉だけを決める。
+import type { Row, Screen } from "../backend";
+import { kbpsNumber, type Lang, type Words } from "../text";
+import { lineStyle, MarkGlyph, PillButton, RoundButton, troubleColor } from "./parts";
+import symbol from "../../assets/logo/symbol-white.svg";
+
+export const STAGE_W = 1200;
+export const STAGE_H = 760;
+
+// 見本から測った位置
+const FRAME_X = 28;
+const FRAME_W = 427;
+const OUT_Y = 110;
+const RETURN_Y = 406;
+const FRAME_H = 240;
+const JOIN_Y = OUT_Y + FRAME_H / 2; // 送っている映像の真ん中から幹が出る
+const STUB_X = 495;
+const TRUNK_X = 528;
+const MARK_X = 594;
+const MARK_R = 13;
+const TEXT_X = 624;
+const TEXT_W = 192;
+const SPARK_X = 836;
+const SPARK_W = 120;
+const NUMBER_RIGHT = 1073;
+const BUTTON_X = 1150;
+const FIRST_ROW_Y = 177;
+const LAST_ROW_Y = 627;
+const ROW_STEP = 150;
+
+/** 行の真ん中の高さ。4つまでは見本の間隔、それより多ければ同じ高さに詰める。 */
+export function rowCenters(n: number): number[] {
+  const step = n > 1 ? Math.min(ROW_STEP, (LAST_ROW_Y - FIRST_ROW_Y) / (n - 1)) : 0;
+  return Array.from({ length: n }, (_, i) => FIRST_ROW_Y + i * step);
+}
+
+export type Handlers = {
+  startAll(): void;
+  stopAll(): void;
+  start(id: string): void;
+  stop(id: string): void;
+};
+
+export function Board({
+  s,
+  lang,
+  words,
+  notice,
+  on,
+}: {
+  s: Screen;
+  lang: Lang;
+  words: Words;
+  notice: string | null;
+  on: Handlers;
+}) {
+  const ys = rowCenters(s.rows.length);
+  const onAir = s.top.kind === "on_air";
+  const inputLine = words.input(s.input, s.compress, onAir);
+  return (
+    <div className="relative select-none" style={{ width: STAGE_W, height: STAGE_H }} lang={lang}>
+      <TopBar s={s} words={words} on={on} />
+
+      <Caption y={OUT_Y - 17} left={words.out} right={words.outNote} />
+      <Frame y={OUT_Y} text={words.outFrame} />
+      <Caption y={RETURN_Y - 17} left={words.return} right={words.returnNote(s.return_video)} />
+      <Frame y={RETURN_Y} text={words.returnFrame(s.return_video, onAir)} />
+      <p
+        className="absolute m-0 truncate text-[13px] leading-[18px]"
+        style={{
+          left: FRAME_X,
+          top: RETURN_Y + FRAME_H + 18,
+          width: 540,
+          color: s.compress.kind === "none_works" ? "var(--color-amber)" : "var(--color-mute)",
+        }}
+        title={inputLine}
+      >
+        {inputLine}
+      </p>
+      {notice !== null && (
+        <p
+          role="alert"
+          className="absolute m-0 text-[13px] leading-[18px] text-amber"
+          style={{ left: FRAME_X, top: RETURN_Y + FRAME_H + 42, width: 540 }}
+        >
+          {notice}
+        </p>
+      )}
+
+      <Tree s={s} ys={ys} />
+      {s.rows.map((r, i) => (
+        <RowView key={r.id} r={r} y={ys[i]} lang={lang} words={words} on={on} />
+      ))}
+    </div>
+  );
+}
+
+function TopBar({ s, words, on }: { s: Screen; words: Words; on: Handlers }) {
+  const small = words.topSmall(s.top);
+  return (
+    <div className="absolute flex items-center" style={{ left: FRAME_X, right: 28, top: 16, height: 44 }}>
+      <img src={symbol} alt="" width={26} height={26} className="block" />
+      <span data-app-name className="ml-3 text-[15px] font-semibold">
+        Livecarrier
+      </span>
+      {s.venue !== null && (
+        <span className="ml-3 max-w-[420px] truncate text-[15px] text-mute" title={s.venue}>
+          {s.venue}
+        </span>
+      )}
+      <div className="ml-auto flex items-center gap-3">
+        {small !== "" && <span className="mt-2 text-[14px] text-mute">{small}</span>}
+        <span className="whitespace-nowrap font-condensed text-[34px] font-semibold leading-[44px] tabular-nums tracking-[-0.2px]">
+          {words.topBig(s.top)}
+        </span>
+        {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
+        {s.action === "stop_all" && <PillButton label={words.stopAll} primary={false} onPress={on.stopAll} />}
+      </div>
+    </div>
+  );
+}
+
+function Caption({ y, left, right }: { y: number; left: string; right: string }) {
+  return (
+    <div className="absolute flex text-[13px] leading-[18px]" style={{ left: FRAME_X, top: y - 9, width: FRAME_W }}>
+      <span className="shrink-0 whitespace-nowrap font-semibold">{left}</span>
+      <span className="ml-auto truncate pl-4 text-mute">{right}</span>
+    </div>
+  );
+}
+
+function Frame({ y, text }: { y: number; text: string }) {
+  return (
+    <div
+      className="absolute flex items-center justify-center rounded-[2px] border border-edge bg-well px-6 text-center text-[14px] text-mute"
+      style={{ left: FRAME_X, top: y, width: FRAME_W, height: FRAME_H }}
+    >
+      {text}
+    </div>
+  );
+}
+
+/** 幹と枝の線、印。 */
+function Tree({ s, ys }: { s: Screen; ys: number[] }) {
+  const segments = s.rows.map((r, i) => ({ from: i === 0 ? JOIN_Y : ys[i - 1], to: ys[i], line: r.reach }));
+  // 動いていない線を先に描き、流れている線を上に重ねる
+  const order = (l: string) => (l === "idle" ? 0 : 1);
+  return (
+    <svg className="absolute left-0 top-0" width={STAGE_W} height={STAGE_H} aria-hidden="true">
+      {s.rows.length > 0 && (
+        <path d={`M${STUB_X} ${JOIN_Y}H${TRUNK_X}`} fill="none" {...lineStyle(s.trunk)} />
+      )}
+      {[...segments]
+        .sort((a, b) => order(a.line) - order(b.line))
+        .map((g, i) => (
+          <path key={`v${i}`} d={`M${TRUNK_X} ${g.from}V${g.to}`} fill="none" {...lineStyle(g.line)} />
+        ))}
+      {s.rows.map((r, i) => (
+        <g key={r.id}>
+          <path d={`M${TRUNK_X} ${ys[i]}H${MARK_X - MARK_R}`} fill="none" {...lineStyle(r.line)} />
+          <MarkGlyph mark={r.mark} cx={MARK_X} cy={ys[i]} />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+function RowView({ r, y, lang, words, on }: { r: Row; y: number; lang: Lang; words: Words; on: Handlers }) {
+  const trouble = troubleColor(r.line) ?? (r.mark === "look" ? "var(--color-amber)" : undefined);
+  const detail = words.detail(r.detail, r.slot, r.protocol);
+  return (
+    <>
+      <div className="absolute" style={{ left: TEXT_X, top: y - 28, width: 250 }}>
+        <div
+          className="truncate text-[20px] font-semibold leading-[26px]"
+          style={{ width: TEXT_W + 20, color: r.line === "idle" ? "var(--color-mute)" : "var(--color-ink)" }}
+          title={r.label}
+        >
+          {r.label}
+        </div>
+        <div className="truncate text-[14px] leading-[20px]" style={{ color: trouble ?? "var(--color-mute)" }} title={detail}>
+          {detail}
+        </div>
+      </div>
+      <TrailLine r={r} y={y + 29} />
+      {r.history.length > 1 && <Spark r={r} y={y} />}
+      {r.kbps !== null && (
+        <div className="absolute flex items-baseline justify-end" style={{ right: STAGE_W - (NUMBER_RIGHT + 36), top: y - 20, width: 150 }}>
+          <span className="font-condensed text-[30px] font-semibold leading-[40px] tabular-nums">{kbpsNumber(lang, r.kbps)}</span>
+          <span className="ml-[7px] w-[29px] text-[13px] text-mute">kbps</span>
+        </div>
+      )}
+      {r.button !== null && (
+        <div className="absolute" style={{ left: BUTTON_X - 22, top: y - 22 }}>
+          <RoundButton
+            kind={r.button}
+            label={r.button === "start" ? words.start(r.label) : words.stop(r.label)}
+            onPress={() => (r.button === "start" ? on.start(r.id) : on.stop(r.id))}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** 名前の下の線：直近 60 秒のうち、送れた時間（灰色）と送れなかった時間。いまの異常だけに色を付ける。 */
+function TrailLine({ r, y }: { r: Row; y: number }) {
+  const total = r.trail.reduce((n, t) => n + t.seconds, 0) || 1;
+  let x = TEXT_X;
+  const color = { quiet: "var(--color-edge)", sent: "var(--color-trail)", retrying: "var(--color-amber)", stopped: "var(--color-red)" };
+  return (
+    <svg className="absolute left-0 top-0" width={STAGE_W} height={STAGE_H} aria-hidden="true" style={{ pointerEvents: "none" }}>
+      {r.trail.map((t, i) => {
+        const w = (t.seconds / total) * TEXT_W;
+        const x0 = x;
+        x += w;
+        return <rect key={i} x={x0} y={y - 1} width={w} height={2} fill={color[t.kind]} />;
+      })}
+    </svg>
+  );
+}
+
+/** 1 秒ごとの速度の細い線。いちばん速かった値を上の端にする。 */
+function Spark({ r, y }: { r: Row; y: number }) {
+  const top = y - 13;
+  const height = 28;
+  const max = Math.max(...r.history, 1);
+  const n = r.history.length;
+  const points = r.history.map((v, i) => `${SPARK_X + (i / (n - 1)) * SPARK_W},${top + height - (v / max) * height}`);
+  return (
+    <svg className="absolute left-0 top-0" width={STAGE_W} height={STAGE_H} aria-hidden="true" style={{ pointerEvents: "none" }}>
+      <polyline
+        points={points.join(" ")}
+        fill="none"
+        stroke={troubleColor(r.line) ?? "var(--color-ink)"}
+        strokeWidth={2}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

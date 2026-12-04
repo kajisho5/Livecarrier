@@ -70,6 +70,25 @@ impl VideoEncoder {
         Self::VideoToolbox,
     ];
 
+    /// 試す順番（設計書 5.3）。上から試し、最初に使えたものを使う。
+    pub fn order(os: Os) -> &'static [VideoEncoder] {
+        match os {
+            Os::Windows => &[Self::Nvenc, Self::Qsv, Self::Amf, Self::MediaFoundation],
+            Os::MacOs => &[Self::VideoToolbox],
+        }
+    }
+
+    /// 画面に出す名前。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nvenc => "NVENC",
+            Self::Qsv => "Quick Sync",
+            Self::Amf => "AMF",
+            Self::MediaFoundation => "Media Foundation",
+            Self::VideoToolbox => "VideoToolbox",
+        }
+    }
+
     /// FFmpeg での名前から部品を引く。知らない名前なら `None`。
     pub fn from_ffmpeg_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|e| e.ffmpeg_name() == name)
@@ -119,6 +138,31 @@ fn head() -> Vec<String> {
 /// FFmpeg に穏やかに終わってもらうために、標準入力へ書くもの（#8）。
 /// FFmpeg 8.1.4 の `fftools/ffmpeg.c` は、標準入力から `q` を受けると出力を閉じて終わる。
 pub const QUIT: &[u8] = b"q";
+
+/// 圧縮の部品を試すときに圧縮するコマ数（#11）。
+pub const ENCODER_TRY_FRAMES: u32 = 30;
+
+/// 圧縮の部品が使えるかを試す行（#11、設計書 5.3）。テスト信号を [`ENCODER_TRY_FRAMES`] コマだけ圧縮し、出力は捨てる。
+/// 送出と同じ画素の形式で圧縮する。FFmpeg が 0 で終われば使えるとみなす。
+/// 現場の画質で実時間に間に合うかは、開始前の試し圧縮（#36）で確かめる。
+pub fn encoder_try(encoder: VideoEncoder) -> Vec<String> {
+    let mut args = ["-hide_banner", "-nostdin", "-f", "lavfi", "-i"]
+        .map(s)
+        .to_vec();
+    args.push(s("testsrc2=size=1280x720:rate=30"));
+    args.extend([
+        s("-frames:v"),
+        ENCODER_TRY_FRAMES.to_string(),
+        s("-c:v"),
+        s(encoder.ffmpeg_name()),
+        s("-pix_fmt"),
+        s(PIX_FMT),
+        s("-f"),
+        s("null"),
+        s("-"),
+    ]);
+    args
+}
 
 /// キーフレームの間隔（コマ数）。コマの速さ × 秒 を四捨五入する（59.94 コマ × 2 秒 → 120）。
 pub fn gop_frames(profile: &Profile) -> u64 {
@@ -334,5 +378,26 @@ mod tests {
             capture(&p, Os::MacOs, enc, &[40000]),
             Err(ArgsProblem::EncoderNotForOs)
         );
+    }
+
+    #[test]
+    fn an_encoder_is_tried_on_a_short_test_signal() {
+        assert_eq!(
+            encoder_try(VideoEncoder::MediaFoundation).join(" "),
+            "-hide_banner -nostdin -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 30 -c:v h264_mf -pix_fmt nv12 -f null -"
+        );
+        assert_eq!(
+            VideoEncoder::order(Os::Windows),
+            [
+                VideoEncoder::Nvenc,
+                VideoEncoder::Qsv,
+                VideoEncoder::Amf,
+                VideoEncoder::MediaFoundation
+            ]
+        );
+        assert_eq!(VideoEncoder::order(Os::MacOs), [VideoEncoder::VideoToolbox]);
+        for os in [Os::Windows, Os::MacOs] {
+            assert!(VideoEncoder::order(os).iter().all(|e| e.os() == os));
+        }
     }
 }
