@@ -59,13 +59,19 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
+PINNED_SECTION = "### 実行ファイルの指紋（SHA-256）"
+
+
 def pinned_sha256(pinned: Path, target: str) -> str:
-    """PINNED.md の「| <target> | <ファイル> | `<64桁>` |」の行から値を読む。"""
-    rows = [
-        line
-        for line in pinned.read_text(encoding="utf-8").splitlines()
-        if re.match(rf"^\|\s*{re.escape(target)}\s*\|", line)
-    ]
+    """PINNED.md の「実行ファイルの指紋（SHA-256）」の節にある「| <target> | <ファイル> | `<64桁>` |」の行から値を読む。
+    ほかの節（macOS の署名を除いた中身の指紋、#53）の値は読まない。"""
+    rows = []
+    in_section = False
+    for line in pinned.read_text(encoding="utf-8").splitlines():
+        if line.startswith("### "):
+            in_section = line == PINNED_SECTION
+        elif in_section and re.match(rf"^\|\s*{re.escape(target)}\s*\|", line):
+            rows.append(line)
     values = [v for line in rows for v in re.findall(r"\b[0-9a-f]{64}\b", line)]
     if len(values) != 1:
         raise SystemExit(f"失敗: {pinned} に {target} の SHA-256 が1つだけ書かれている必要があります")
