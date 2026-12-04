@@ -249,6 +249,7 @@ fn requests_and_responses_round_trip() {
                     rate_history: vec![6010, 6012],
                     dropped_at_ms: None,
                     next_try_sec: None,
+                    tries: 0,
                 },
                 DestinationView {
                     id: "backup".into(),
@@ -258,6 +259,7 @@ fn requests_and_responses_round_trip() {
                     rate_history: vec![6008, 0],
                     dropped_at_ms: Some(1_796_400_060_000),
                     next_try_sec: Some(4),
+                    tries: 0,
                 },
             ],
             awake: Awake::Held,
@@ -343,6 +345,7 @@ fn status(sending: bool, session: Option<&Session>) -> Status {
             rate_history: Vec::new(),
             dropped_at_ms: None,
             next_try_sec: None,
+            tries: 0,
         }],
         awake: Awake::Off,
     }

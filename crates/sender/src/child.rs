@@ -1,7 +1,8 @@
 //! FFmpeg の起動・停止・見張り（#8）。
 //!
 //! - 標準出力の進み具合は1まとまりずつ読み、呼び出し側へ渡す
-//! - 標準エラーは終わり方を見分けるために最後の行だけ覚える。そのままは記録に出さない（キーを含みうる）
+//! - 標準エラーは終わり方を見分けるために最後の行だけ覚える。そのままは記録に出さない（キーを含みうる）。
+//!   行ごとに `on_stderr` へ渡す。受け取った側が伏せ字を通して FFmpeg の出力のファイルに書く（#13）
 //! - 止めるときはまず `q` を送り、3 秒で終わらなければ強制終了する
 //!   - Windows：送出役が強制終了する
 //!   - macOS：見張り役（[`crate::guard`]）が、標準入力が閉じてから 3 秒で強制終了する
@@ -32,12 +33,14 @@ pub struct Proc {
     kill_at: Option<Instant>,
 }
 
-/// FFmpeg を起動する。`on_block` は進み具合のまとまりごとに、読み取りのスレッドから呼ばれる。
+/// FFmpeg を起動する。`on_block` は進み具合のまとまりごとに、`on_stderr` は標準エラーの 1 行ごとに、
+/// 読み取りのスレッドから呼ばれる。`on_stderr` が受け取る行はキーを含みうるので、伏せ字を通さずに残さない。
 pub fn spawn(
     ffmpeg: &Path,
     line: &CommandLine,
     runtime_dir: &Path,
     on_block: impl Fn(Block) + Send + 'static,
+    on_stderr: impl Fn(&str) + Send + 'static,
 ) -> std::io::Result<Proc> {
     let mut command = command(ffmpeg, line, runtime_dir)?;
     command
@@ -71,6 +74,7 @@ pub fn spawn(
                 if text.is_empty() {
                     continue;
                 }
+                on_stderr(&text);
                 let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
                 if t.len() == STDERR_TAIL {
                     t.pop_front();

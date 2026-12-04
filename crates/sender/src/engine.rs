@@ -6,11 +6,13 @@
 use crate::child::{self, Proc};
 use crate::hash::check_pinned;
 use crate::keys::KeySource;
+use crate::record::FfmpegLog;
 use livecarrier_core::args::{capture, forward, Os, VideoEncoder};
 use livecarrier_core::check::Picked;
 use livecarrier_core::ipc::{
     Awake, CaptureView, DestinationView, Refusal, Request, Response, Session, Status, PROTOCOL,
 };
+use livecarrier_core::log::ffmpeg_log_line;
 use livecarrier_core::pinned;
 use livecarrier_core::plan::enabled_outputs;
 use livecarrier_core::profile::{self, Output};
@@ -85,6 +87,8 @@ pub struct Engine {
     events: Sender<Event>,
     running: Option<Running>,
     quitting: bool,
+    /// FFmpeg の出力のファイル（#13）。
+    ffmpeg_log: Arc<FfmpegLog>,
 }
 
 /// `unit` 番目の配信先の送り出し。取り込み・圧縮は進み具合を使わないので番号を持たない。
@@ -98,8 +102,10 @@ impl Engine {
         runtime_dir: PathBuf,
         keys: Arc<dyn KeySource>,
         events: Sender<Event>,
+        ffmpeg_log: Arc<FfmpegLog>,
     ) -> Self {
         Self {
+            ffmpeg_log,
             started: Instant::now(),
             started_wall: SystemTime::now(),
             ffmpeg,
@@ -401,13 +407,20 @@ impl Engine {
             d.id,
             line.redacted()
         ));
-        match child::spawn(&self.ffmpeg, line, &self.runtime_dir, move |block| {
-            let _ = events.send(Event::Progress {
-                unit: i,
-                gen,
-                block,
-            });
-        }) {
+        let on_stderr = self.stderr_sink(&d.id, &running.keys);
+        match child::spawn(
+            &self.ffmpeg,
+            line,
+            &self.runtime_dir,
+            move |block| {
+                let _ = events.send(Event::Progress {
+                    unit: i,
+                    gen,
+                    block,
+                });
+            },
+            on_stderr,
+        ) {
             Ok(p) => d.unit.proc = Some(p),
             Err(e) => {
                 log(format_args!(
@@ -416,6 +429,18 @@ impl Engine {
                 ));
                 d.unit.state.spawn_failed(now);
             }
+        }
+    }
+
+    /// FFmpeg の標準エラーの行を、伏せ字を通して FFmpeg の出力のファイルに書く。
+    /// 伏せるキーは、起動するときまでにこの送出で読んだもの全部。
+    fn stderr_sink(&self, who: &str, keys: &[StreamKey]) -> impl Fn(&str) + Send + 'static {
+        let sink = Arc::clone(&self.ffmpeg_log);
+        let who = who.to_owned();
+        let keys = keys.to_vec();
+        move |text: &str| {
+            let refs: Vec<&StreamKey> = keys.iter().collect();
+            sink.write(&ffmpeg_log_line(SystemTime::now(), &who, text, &refs));
         }
     }
 
@@ -431,6 +456,7 @@ impl Engine {
             &running.capture_line,
             &self.runtime_dir,
             |_| {},
+            self.stderr_sink("capture", &running.keys),
         ) {
             Ok(p) => c.proc = Some(p),
             Err(e) => {
@@ -586,6 +612,7 @@ impl Engine {
                                 .respawn_at()
                                 .filter(|_| d.unit.proc.is_none())
                                 .map(|at| at.saturating_sub(now).as_secs_f64().ceil() as u64),
+                            tries: s.tries(),
                         }
                     })
                     .collect(),

@@ -23,6 +23,37 @@ pub fn jst_hm(ms: u64) -> String {
     format!("{}:{:02}", rest / 3600, rest % 3600 / 60)
 }
 
+/// 日本時間の日付（`2026-12-04`）。`ms` は 1970 年からのミリ秒。記録のファイルを日ごとに分けるのに使う。
+pub fn jst_date(ms: u64) -> String {
+    let (days, _) = jst_days(ms);
+    let (y, m, d) = civil_from_days(days as i64);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 画面の記録の一覧に出す日本時間の時・分・秒（`9:41:07`）。
+pub fn jst_hms(ms: u64) -> String {
+    let (_, rest) = jst_days(ms);
+    format!("{}:{:02}:{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+/// 書き出す CSV の日本時間（`2026-12-04 09:41:07`）。Excel が日時として読める形。
+pub fn jst_csv(ms: u64) -> String {
+    let (days, rest) = jst_days(ms);
+    let (y, m, d) = civil_from_days(days as i64);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+/// 日本時間での 1970-01-01 からの日数と、その日の 0 時からの秒数。
+fn jst_days(ms: u64) -> (u64, u64) {
+    let secs = ms / 1000 + 9 * 3600;
+    (secs / 86_400, secs % 86_400)
+}
+
 /// 1970-01-01 からの日数を、年・月・日にする（グレゴリオ暦）。
 /// http://howardhinnant.github.io/date_algorithms.html の civil_from_days。
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -64,5 +95,16 @@ mod tests {
         assert_eq!(jst_hm(1_796_344_860_000), "9:41");
         // 2026-12-04T12:05:30Z は 21:05
         assert_eq!(jst_hm(1_796_385_930_000), "21:05");
+    }
+
+    #[test]
+    fn dates_and_seconds_are_japan_time() {
+        // 2026-12-04T00:41:07Z は日本時間の 2026-12-04 9:41:07
+        assert_eq!(jst_hms(1_796_344_867_000), "9:41:07");
+        assert_eq!(jst_csv(1_796_344_867_000), "2026-12-04 09:41:07");
+        assert_eq!(jst_date(1_796_344_867_000), "2026-12-04");
+        // 2026-12-31T15:30:00Z は日本時間で 2027-01-01
+        assert_eq!(jst_date(1_798_731_000_000), "2027-01-01");
+        assert_eq!(jst_csv(1_798_731_000_000), "2027-01-01 00:30:00");
     }
 }

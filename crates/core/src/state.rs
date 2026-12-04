@@ -70,6 +70,8 @@ pub struct Destination {
     sending_since: Option<Duration>,
     /// 「送出中」から外れた時刻（切れた時刻）。また送れたら消す。
     dropped_at: Option<Duration>,
+    /// 始めてから、または切れてから、FFmpeg を起動した回数（記録の「何回目で戻ったか」、#13）。
+    tries: u32,
     /// 実測の速度（#11）。
     rate: Rate,
 }
@@ -93,6 +95,7 @@ impl Destination {
             last_growth: Duration::ZERO,
             sending_since: None,
             dropped_at: None,
+            tries: 0,
             rate: Rate::new(),
         }
     }
@@ -109,6 +112,13 @@ impl Destination {
     /// 切れた時刻（「送出中」から外れて、まだ戻っていないときだけ）。
     pub fn dropped_at(&self) -> Option<Duration> {
         self.dropped_at
+    }
+
+    /// 始めてから、または最後に切れてから、FFmpeg を起動した回数。
+    /// 「送出中」に戻ったときに読めば、何回目の起動で戻ったかが分かる。
+    /// 止まった処理が自分で送り直し始めたときは 0 のまま（起動し直さずに戻った）。
+    pub fn tries(&self) -> u32 {
+        self.tries
     }
 
     /// 実測の速度（kbps）。利用者が送りたいと言っていなければ `None`。
@@ -132,6 +142,7 @@ impl Destination {
     fn drop_now(&mut self, now: Duration) {
         if self.state == State::Sending {
             self.dropped_at = Some(now);
+            self.tries = 0;
         }
     }
 
@@ -147,6 +158,7 @@ impl Destination {
         self.last_size = None;
         self.last_growth = now;
         self.sending_since = None;
+        self.tries = self.tries.saturating_add(1);
         self.rate.restart();
         Some(Action::Spawn)
     }
@@ -160,6 +172,7 @@ impl Destination {
         self.backoff.reset();
         self.state = State::Connecting;
         self.dropped_at = None;
+        self.tries = 0;
         self.rate.clear();
         if self.running {
             // 止めている途中なら、終わったあとに立ち上げる

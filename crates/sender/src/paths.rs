@@ -59,6 +59,40 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
     }
 }
 
+/// 本番の記録の置き場（#13）。出来事のファイル、FFmpeg の出力のファイル、記録の設定を置く。
+/// 送出役が書き、窓が読む・消す。いまの利用者だけが使える場所にする。
+///
+/// - Windows：`%LOCALAPPDATA%\com.seventhwell.livecarrier\records`
+/// - macOS：`~/Library/Application Support/com.seventhwell.livecarrier/records`
+/// - そのほかの Unix（試すときだけ）：`~/.local/share/com.seventhwell.livecarrier/records`
+pub fn records_dir() -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
+        let dir = PathBuf::from(base).join(APP_ID).join("records");
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+    #[cfg(unix)]
+    {
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| io::Error::other("HOME is not set"))?;
+        let base = if cfg!(target_os = "macos") {
+            PathBuf::from(home).join("Library/Application Support")
+        } else {
+            PathBuf::from(home).join(".local/share")
+        };
+        let app = base.join(APP_ID);
+        std::fs::create_dir_all(&base)?;
+        private_dir(&app)?;
+        let dir = app.join("records");
+        private_dir(&dir)?;
+        Ok(dir)
+    }
+}
+
 /// いまの利用者だけが使えるフォルダを用意する。すでにあれば、持ち主と権限を確かめる。
 #[cfg(unix)]
 fn private_dir(dir: &Path) -> io::Result<()> {

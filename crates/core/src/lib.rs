@@ -12,6 +12,7 @@ pub mod edit;
 pub mod ipc;
 pub mod keys;
 pub mod link;
+pub mod log;
 pub mod macho;
 pub mod pinned;
 pub mod plan;

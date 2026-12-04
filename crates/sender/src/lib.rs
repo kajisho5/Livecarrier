@@ -7,6 +7,7 @@
 //! - 窓なしで操作する手段（コマンドなど）は持たない。頼みは窓からの同じ PC の中の通信だけで受ける
 //! - 配信キーの保存・読み出し・削除は送出役だけが行う（[`keys`]、#10）。窓は保存するときだけキーを渡し、送出役は窓へ返さない
 //! - 現場ファイルの保存（[`save`]、#47）は窓が使う。途中で落ちても前の中身か新しい中身のどちらかが残る
+//! - 本番の記録（[`record`]、#13）は送出役が書く。書けなくても送出は止めない
 //! - 機器の一覧（[`devices`]）と圧縮の部品を選ぶこと（[`encoders`]）は窓が使う。送出役の処理の中では動かさない（#9・#11）
 
 pub mod awake;
@@ -22,6 +23,7 @@ mod engine;
 pub mod hash;
 pub mod keys;
 mod once;
+pub mod record;
 
 #[cfg(unix)]
 pub mod guard;
@@ -110,7 +112,11 @@ pub fn run() -> ExitCode {
     }
     log(format_args!("ready (pid {})", std::process::id()));
 
-    let mut engine = Engine::new(ffmpeg, runtime_dir, key_source, tx);
+    // 記録の置き場がなくても送る（記録の失敗で送出を止めない、#13）
+    let records = record::records_dir();
+    let ffmpeg_log = std::sync::Arc::new(record::FfmpegLog::new(records.clone()));
+    let mut recorder = record::Recorder::new(records);
+    let mut engine = Engine::new(ffmpeg, runtime_dir, key_source, tx, ffmpeg_log);
     let mut clients = 0usize;
     let mut alone_since = Some(Instant::now());
     // 答えたが、まだ窓へ書き終えていない数
@@ -138,6 +144,7 @@ pub fn run() -> ExitCode {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         engine.tick();
+        recorder.observe(&engine.status());
         if engine.done() {
             log("quitting as the window asked");
             // 「終わる」という答えを窓へ書き終えてから終わる

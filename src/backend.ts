@@ -257,3 +257,73 @@ export type EditApi = {
 };
 
 export const EDIT_API: EditApi = { venue, setVenue, freshOutputId, inputEdit, listDevices, saveKey, deleteKey, keyState };
+
+// ---- 本番の記録（L7、#13）。型は中核の `crates/core/src/log.rs` と窓の `src-tauri/src/records.rs` に合わせる。
+
+export type Named = { id: string; label: string };
+
+export type What =
+  | { kind: "session_started"; profile_name: string; outputs: Named[] }
+  | { kind: "session_stopped" }
+  | { kind: "started" }
+  | { kind: "not_connected" }
+  | { kind: "dropped"; others_sending: boolean }
+  | { kind: "back"; tries: number }
+  | { kind: "stopped" }
+  | { kind: "failed_auth" }
+  | { kind: "failed_start" }
+  | { kind: "capture_restarting" }
+  | { kind: "capture_back" }
+  | { kind: "capture_failed" }
+  | { kind: "sender_gap" };
+
+export type Tone = "done" | "attention" | "retrying" | "failed";
+
+export type RecordItem = { time: string; at_ms: number; output: string | null; what: What; seconds: number | null; tone: Tone };
+
+export type RecordRow = {
+  label: string;
+  idle: boolean;
+  segments: { from: number; to: number; kind: "sending" | "retrying" | "idle" }[];
+  marks: { x: number; tone: Tone }[];
+};
+
+export type RecordView = {
+  profile_name: string | null;
+  started_ms: number | null;
+  live: boolean;
+  ticks: { x: number; label: string }[];
+  rows: RecordRow[];
+  items: RecordItem[];
+  unreadable: number;
+};
+
+export type SettingsProblem = "unreadable" | "out_of_range";
+
+export type RecordReply = { view: RecordView; keep_days: { Ok: number } | { Err: SettingsProblem } };
+
+export type RecordError = { kind: "no_folder" } | { kind: "io" } | { kind: "out_of_range" };
+
+export type CsvTable = {
+  headers: [string, string, string, string];
+  rows: { at_ms: number; output: string; text: string; seconds: number | null }[];
+};
+
+export type Exported = { kind: "saved" } | { kind: "cancelled" };
+
+export function recordView(): Promise<RecordReply> {
+  return invoke<RecordReply>("record_view");
+}
+
+export function saveRecordCsv(table: CsvTable): Promise<Exported> {
+  return invoke<Exported>("save_record_csv", { table });
+}
+
+export function setKeepDays(days: number): Promise<void> {
+  return invoke<void>("set_keep_days", { days });
+}
+
+/** 記録の画面が使う頼み。撮影用の見本（preview）では作り物に差し替える。 */
+export type RecordApi = { recordView: typeof recordView; saveRecordCsv: typeof saveRecordCsv; setKeepDays: typeof setKeepDays };
+
+export const RECORD_API: RecordApi = { recordView, saveRecordCsv, setKeepDays };

@@ -4,6 +4,7 @@ import {
   EDIT_API,
   newVenue,
   openVenue,
+  RECORD_API,
   screen,
   startAll,
   startOutput,
@@ -16,9 +17,11 @@ import {
   type VenueFile,
 } from "./backend";
 import { EDIT_WORDS } from "./editText";
+import { RECORD_WORDS } from "./recordText";
 import { langOfThisPc, WORDS } from "./text";
 import { Board, type Handlers, type Opening } from "./view/Board";
 import { Editor } from "./view/Editor";
+import { Record } from "./view/Record";
 import { Stage } from "./view/Stage";
 
 /** 状態を聞く間隔。送出役に聞く間隔（設計書 10.1）と同じ。 */
@@ -30,6 +33,8 @@ export function App() {
   const lang = langOfThisPc();
   const words = WORDS[lang];
   const ew = EDIT_WORDS[lang];
+  const rw = RECORD_WORDS[lang];
+  const [recording, setRecording] = useState(false);
   const [s, setS] = useState<Screen | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -103,6 +108,7 @@ export function App() {
     start: (id) => run(() => startOutput(id)),
     stop: (id) => run(() => stopOutput(id)),
     edit: () => void startEditing(),
+    record: () => setRecording(true),
     open: () => {
       setOpening(null);
       openVenue().then(
@@ -136,7 +142,16 @@ export function App() {
   return (
     <main className="h-full">
       <Stage>
-        {editing !== null ? (
+        {recording ? (
+          <Record
+            lang={lang}
+            rw={rw}
+            venue={s.venue}
+            live={top === "on_air" ? { small: words.topSmall(s.top), big: words.topBig(s.top) } : null}
+            api={RECORD_API}
+            onBack={() => setRecording(false)}
+          />
+        ) : editing !== null ? (
           <Editor
             s={s}
             initial={editing}
@@ -150,7 +165,7 @@ export function App() {
             }}
           />
         ) : (
-          <Board s={s} lang={lang} words={words} ew={ew} notice={notice} opening={opening} on={on} />
+          <Board s={s} lang={lang} words={words} ew={ew} notice={notice} opening={opening} on={on} recordLabel={rw.open} />
         )}
       </Stage>
     </main>
