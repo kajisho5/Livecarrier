@@ -16,7 +16,7 @@
 </p>
 
 > **いまの状態：設計は承認済み。まだ作っていません。配っているものはありません。**
-> 設計書、見た目、ロゴは 2026-12-04 に承認されました。このリポジトリに、アプリのコードはまだありません。
+> 設計書、見た目、ロゴは 2026-12-04 に承認されました。このリポジトリに、アプリのコードはまだありません。できているのは、同梱する FFmpeg の組み立てだけです。
 
 ![Livecarrier の画面の見本。左に入力が1つあり、線が4つの配信先へ枝分かれしている。そのうち1つがつなぎ直し中](../design/screens/L8-Japanese.png)
 
@@ -60,7 +60,7 @@ Adobe Flash Media Live Encoder を覚えている人もいるでしょう。配�
 | | |
 |---|---|
 | 承認済み | 設計書、画面の見本、見た目の決まり（[`DESIGN.md`](../../DESIGN.md)）、ロゴ |
-| 作業中 | 同梱する FFmpeg の組み立てと固定（[#1](https://github.com/kajisho5/Livecarrier/issues/1)）。変更（PR）は出ていますが、まだ取り込まれていません。できたとは言えません。 |
+| できた | 同梱する FFmpeg の組み立てと固定（[#1](https://github.com/kajisho5/Livecarrier/issues/1)）。GitHub Actions で Windows（x86_64）と macOS（arm64）向けに組み立てています。記録は [`ffmpeg/PINNED.md`](../../ffmpeg/PINNED.md) にあります。確かめたのは組み立てまでです。実際の配信先へ送れるか、GPU で圧縮できるかは確かめていません。合言葉つきの SRT は入っていません。 |
 | まだ | それ以外のすべて。送出の方式を決める検証（[#2](https://github.com/kajisho5/Livecarrier/issues/2)）、圧縮の部品を選ぶ検証（[#3](https://github.com/kajisho5/Livecarrier/issues/3)）、アプリ本体 |
 
 予定しているバージョンは次のとおりです。
@@ -76,7 +76,7 @@ Adobe Flash Media Live Encoder を覚えている人もいるでしょう。配�
 
 ## 予定している仕組み
 
-この章はすべて設計書にある予定です。まだ何も作っていません。「未確認」と書いた点は、まだ試していません。
+この章はすべて設計書にある予定です。FFmpeg の組み立てのほかは、まだ何も作っていません。「未確認」と書いた点は、まだ試していません。
 
 - **対応OS：** Windows と macOS。Tauri 2 を使い、中核は Rust、画面は React で作ります。
 - **FFmpeg：** バージョン 8.1.4。他人の配布物を使わず、GitHub Actions で自分たちで組み立てます。GPL の部品と nonfree の部品は入れません。ファイルの指紋（SHA-256）を記録し、合わなければ送出を始めません。

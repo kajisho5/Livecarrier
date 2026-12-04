@@ -16,7 +16,7 @@ No switching, no scenes, no overlays, no plugins. A fixed FFmpeg build does the 
 </p>
 
 > **Status: design approved, not built yet. There is nothing to download.**
-> The design document, the look and the logo were approved on 2026-12-04. No application code exists in this repository yet.
+> The design document, the look and the logo were approved on 2026-12-04. No application code exists in this repository yet. The only thing built so far is the FFmpeg that will be bundled.
 
 ![Design mock-up of the Livecarrier window: one input on the left, a line that branches to four destinations, one of them reconnecting](docs/design/screens/L1-Trouble.png)
 
@@ -60,7 +60,7 @@ Checked against [`ROADMAP.md`](ROADMAP.md) and the issue list on 2026-12-04.
 | | |
 |---|---|
 | Approved | Design document, screen mock-ups, design rules ([`DESIGN.md`](DESIGN.md)), logo |
-| In progress | Building and pinning the bundled FFmpeg ([#1](https://github.com/kajisho5/Livecarrier/issues/1)). The work is in an open pull request and is not merged, so it is not done. |
+| Done | Building and pinning the bundled FFmpeg ([#1](https://github.com/kajisho5/Livecarrier/issues/1)). It builds on GitHub Actions for Windows (x86_64) and macOS (arm64), and the record is in [`ffmpeg/PINNED.md`](ffmpeg/PINNED.md). Only the build is checked: sending to a real destination and encoding on a real GPU are not. SRT with a passphrase is not included. |
 | Not started | Everything else: choosing the sending method ([#2](https://github.com/kajisho5/Livecarrier/issues/2)), choosing encoders ([#3](https://github.com/kajisho5/Livecarrier/issues/3)), and the application itself |
 
 Planned versions:
@@ -76,7 +76,7 @@ Not decided yet, and so not promised: screen capture and video-file input, the m
 
 ## How it is planned to work
 
-Everything in this section is the plan in the design document. None of it has been built, and the points marked "not verified" have not been tried.
+Everything in this section is the plan in the design document. Apart from the FFmpeg build itself, none of it has been built, and the points marked "not verified" have not been tried.
 
 - **Platforms:** Windows and macOS. Tauri 2 with a Rust core and a React window.
 - **FFmpeg:** version 8.1.4, built by this project on GitHub Actions rather than taken from someone else's download, without GPL or nonfree components. Its SHA-256 is recorded, and the app refuses to start sending if the file does not match.

@@ -12,8 +12,8 @@ Livecarrier に同梱する FFmpeg の記録。ここに書いたものだけを
 | FFmpeg のバージョン | 8.1.4 |
 | ライセンス | LGPL 2.1 以降（`--enable-gpl`、`--enable-nonfree`、`--enable-version3` は付けていない） |
 | 組み立てた場所 | GitHub Actions の workflow「FFmpeg」（`.github/workflows/ffmpeg.yml`） |
-| 固定した実行 | 実行番号 @@RUN_ID@@（https://github.com/kajisho5/Livecarrier/actions/runs/@@RUN_ID@@ ） |
-| そのときのコミット | @@RUN_SHA@@ |
+| 固定した実行 | 実行番号 47262321195（https://github.com/kajisho5/Livecarrier/actions/runs/47262321195 ） |
+| そのときのコミット | `7f940bf65402ad88050ea23ecd5a745b2ba7a0ca` |
 
 ### 実行ファイルの指紋（SHA-256）
 
@@ -27,7 +27,17 @@ workflow は組み立てるたびに、できた実行ファイルの値をこ�
 
 ### 同じものをもう一度作れるか
 
-@@REPRO@@
+別々の実行で、同じ値の実行ファイルができることを確かめた（2026-12-04）。
+
+| 対象 | 同じ値になった実行 |
+|---|---|
+| windows-x86_64 | 47262321195、47264575186（2回） |
+| macos-arm64 | 47260307038、47262321195、47264575186（3回） |
+
+- 同じ値になるのは、道具（コンパイラーなど）のバージョンが同じあいだだけ。Windows の道具（MSYS2）は、組み立てのたびに最新のものを取っている。Mac の道具は GitHub Actions の `macos-15` に入っているもの。どちらもバージョンを固定していない
+- 道具が新しくなると、できる実行ファイルの値が変わり、workflow は「固定した値と違う」で止まる。そのときは、検証を通した専用の変更で固定をやり直す
+- 上の実行で使った道具：Windows は GCC 16.2.0（MSYS2 の Rev7）、Mac は Apple clang 17.0.0（clang-1700.0.13.5）。全部の一覧は成果物の `reports/toolchain.txt`
+- Windows では、組み立てた時刻が実行ファイルに入らないようにしている（`SOURCE_DATE_EPOCH` と `-Wl,--no-insert-timestamp`）。これを入れる前の実行（47260307038）では、同じ設定でも値が毎回変わった
 
 ## ソース
 
@@ -130,7 +140,7 @@ libsrt は、合言葉つきの SRT（暗号化）のために暗号の部品を
 - 設計書（5.2）は LGPL 2.1 以降のまま使うと決めている。合言葉つきの SRT を使うかどうかは設計書に書かれていない
 
 そのため、暗号の部品を入れずに libsrt を組み立てた（`ENABLE_ENCRYPTION=OFF`）。SRT で送ること・受けることはできる。合言葉（passphrase）を付けた SRT はできない。
-合言葉つきの SRT が必要かどうか、必要ならどの方法にするかは、イシュー #1 に質問として書いた。
+合言葉つきの SRT が必要かどうか、必要ならどの方法にするかは、イシュー #1 に質問として書いた（まだ決まっていない）。
 
 ## 分かっていること・まだ決めていないこと
 
