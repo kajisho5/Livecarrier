@@ -329,9 +329,15 @@ class Run:
                   seconds=round(self.now() - t, 1))
 
         # 1d. 送っているあいだ、実測の速度が出る（#11）
-        rates = [int(m.group(1)) for x in w.since(self.now() - 5) if (m := RATE.search(x))]
-        self.step("1d the measured rate is shown while sending", bool(rates) and max(rates) > 0,
-                  kbps=rates[-3:])
+        # つなぎ直した直後は測れる長さに届かず「分からない」なので、測れるまで待つ
+        t = self.now()
+
+        def measured():
+            return [int(m.group(1)) for x in w.since(t) if (m := RATE.search(x))]
+
+        shown = self.wait_for(lambda: any(r > 0 for r in measured()), 15)
+        self.step("1d the measured rate is shown while sending", bool(shown),
+                  kbps=measured()[-3:], seconds=round(self.now() - t, 1))
 
         # 1e. 配信先を1つだけ止めると、取り込みは動いたまま、その配信先には届かなくなる。始め直すと戻る（#11）
         t = self.now()
