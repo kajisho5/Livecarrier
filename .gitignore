@@ -1,2 +1,10 @@
 # Python が読み込んだときに自動で作るキャッシュ（scripts/verify/）
 __pycache__/
+
+# Rust と画面の組み立てで作られるもの
+target/
+node_modules/
+dist/
+src-tauri/gen/
+*.log
+.DS_Store

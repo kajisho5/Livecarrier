@@ -15,12 +15,12 @@
   <a href="../../README.md">English</a>
 </p>
 
-> **いまの状態：設計は承認済み。まだ作っていません。配っているものはありません。**
-> 設計書、見た目、ロゴは 2026-12-04 に承認されました。このリポジトリに、アプリのコードはまだありません。できているのは、同梱する FFmpeg の組み立てだけです。
+> **いまの状態：作っている途中です。配信できるものはまだありません。**
+> 設計書、見た目、ロゴは 2026-12-04 に承認されました。バージョン 0.0.1 はアプリの土台だけです。窓に名前とバージョンが出るだけで、送出はできません。
 
 ![Livecarrier の画面の見本。左に入力が1つあり、線が4つの配信先へ枝分かれしている。そのうち1つがつなぎ直し中](../design/screens/L8-Japanese.png)
 
-<p align="center"><sub>これは設計の見本で、実際の画面ではありません。アプリはまだ無く、中の映像は作り物の絵です。</sub></p>
+<p align="center"><sub>これは設計の見本で、実際の画面ではありません。アプリはまだこの画面を出せません。中の映像は作り物の絵です。</sub></p>
 
 ## 何をするソフトか
 
@@ -61,12 +61,16 @@ Adobe Flash Media Live Encoder を覚えている人もいるでしょう。配�
 |---|---|
 | 承認済み | 設計書、画面の見本、見た目の決まり（[`DESIGN.md`](../../DESIGN.md)）、ロゴ |
 | できた | 同梱する FFmpeg の組み立てと固定（[#1](https://github.com/kajisho5/Livecarrier/issues/1)）。GitHub Actions で Windows（x86_64）と macOS（arm64）向けに組み立てています。記録は [`ffmpeg/PINNED.md`](../../ffmpeg/PINNED.md) にあります。確かめたのは組み立てまでです。実際の配信先へ送れるか、GPU で圧縮できるかは確かめていません。合言葉つきの SRT は入っていません。 |
-| まだ | それ以外のすべて。送出の方式を決める検証（[#2](https://github.com/kajisho5/Livecarrier/issues/2)）、圧縮の部品を選ぶ検証（[#3](https://github.com/kajisho5/Livecarrier/issues/3)）、アプリ本体 |
+| できた | 送出の方式を決める検証（[#2](https://github.com/kajisho5/Livecarrier/issues/2)）。圧縮する処理と、配信先ごとに送る処理を分けます。記録は [`docs/verification/2026-12-send-method.md`](../verification/2026-12-send-method.md) にあります。 |
+| できた | アプリの土台と、自動の確認・リリース（[#4](https://github.com/kajisho5/Livecarrier/issues/4)）。バージョン 0.0.1 は GitHub Actions の Windows と macOS で組み立てて起動できました。送出はできません。 |
+| 途中 | 圧縮の部品を選ぶ検証（[#3](https://github.com/kajisho5/Livecarrier/issues/3)）。GitHub Actions で確かめました。実際の GPU では確かめていません。 |
+| まだ | それ以外のすべて。中核、送出、監視、二重化 |
 
 予定しているバージョンは次のとおりです。
 
 | バージョン | 入るもの |
 |---|---|
+| 0.0.1 | アプリの土台だけ。送出はできない |
 | 0.1.0 | 検証、中核、送出できるアプリ（試作の扱い） |
 | 0.2.0 | 監視 |
 | 0.3.0 | PC2台の二重化 |
@@ -100,7 +104,7 @@ Adobe Flash Media Live Encoder を覚えている人もいるでしょう。配�
 | | | |
 |---|---|---|
 | [Livecanary](https://github.com/kajisho5/Livecanary) | 配信PCを見張り、先に知らせる | Windows と macOS 向けに、プレリリースを配っています。最新は [0.4.0](https://github.com/kajisho5/Livecanary/releases/tag/v0.4.0)（2026-12-04）。 |
-| **Livecarrier** | 送る | 設計は承認済み。まだ作っていません |
+| **Livecarrier** | 送る | 作っている途中。バージョン 0.0.1 は土台だけ |
 | [Livenest](https://github.com/kajisho5/Livenest) | PCを整える | 設計は承認済み。まだ作っていません |
 
 同じPCに Livecanary が入っていれば、その結果を開始前の点検に1行で出す予定です。Livecarrier は Livecanary が書くファイルを読むだけです。
