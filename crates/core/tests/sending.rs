@@ -2,8 +2,8 @@
 
 use livecarrier_core::args::{Os, VideoEncoder};
 use livecarrier_core::ipc::{
-    decode, encode, CaptureView, DestinationView, KeyProblem, Moved, Refusal, Request, Response,
-    Session, StateView, Status, MAX_LINE, PROTOCOL,
+    decode, encode, Awake, CaptureView, DestinationView, KeyProblem, Moved, Refusal, Request,
+    Response, Session, StateView, Status, MAX_LINE, PROTOCOL,
 };
 use livecarrier_core::link::{Link, LinkAction};
 use livecarrier_core::plan::{plan, PlanProblem};
@@ -247,6 +247,7 @@ fn requests_and_responses_round_trip() {
                     next_try_sec: Some(4),
                 },
             ],
+            awake: Awake::Held,
         },
     };
     assert_eq!(decode::<Response>(&encode(&status)), Some(status));
@@ -330,6 +331,7 @@ fn status(sending: bool, session: Option<&Session>) -> Status {
             dropped_at_ms: None,
             next_try_sec: None,
         }],
+        awake: Awake::Off,
     }
 }
 

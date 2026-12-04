@@ -118,6 +118,7 @@ function screen(top: Top, rows: Row[], o: Partial<Screen> = {}): Screen {
     return_video: { kind: "from", label: "Example Live" },
     trunk,
     rows: reach(rows, trunk),
+    awake: top.kind === "on_air" ? "held" : "off",
     ...o,
     ...(o.rows ? { rows: reach(o.rows, trunk) } : {}),
   };
@@ -149,6 +150,7 @@ const SCENES: Record<string, () => Screen> = {
   not_ready: () =>
     screen({ kind: "not_ready" }, FOUR(["ready", "missing", "unknown_key", "ready"]), { compress: { kind: "checking" } }),
   no_compressor: () => screen({ kind: "not_ready" }, FOUR(["ready", "ready", "ready", "ready"]), { compress: { kind: "none_works" } }),
+  no_sleep_block: () => screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { awake: "failed" }),
   no_return: () => screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { return_video: { kind: "not_set" } }),
   test_signal: () =>
     screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), {

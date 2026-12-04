@@ -12,7 +12,7 @@ use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -179,6 +179,20 @@ pub struct Status {
     pub on_air_sec: Option<u64>,
     pub capture: CaptureView,
     pub destinations: Vec<DestinationView>,
+    /// PC をスリープさせないようにできているか（#12、設計書 7.5）。
+    pub awake: Awake,
+}
+
+/// スリープを防ぐ頼みの様子。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Awake {
+    /// 送っていないので頼んでいない。
+    Off,
+    /// OS に頼めた。
+    Held,
+    /// OS に頼めなかった。送出は続ける（止めると配信が途切れるため）。
+    Failed,
 }
 
 /// 送出の中身。キーは入らない（現場ファイルはキーを持たない）。

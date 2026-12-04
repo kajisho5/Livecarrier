@@ -9,6 +9,7 @@
 //! - 現場ファイルの保存（[`save`]、#47）は窓が使う。途中で落ちても前の中身か新しい中身のどちらかが残る
 //! - 機器の一覧（[`devices`]）と圧縮の部品を選ぶこと（[`encoders`]）は窓が使う。送出役の処理の中では動かさない（#9・#11）
 
+pub mod awake;
 pub mod client;
 pub mod devices;
 pub mod encoders;

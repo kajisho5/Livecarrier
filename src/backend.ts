@@ -81,6 +81,8 @@ export type Screen = {
   return_video: ReturnView | null;
   trunk: Line;
   rows: Row[];
+  /** スリープを防げているか（#12）。送っているあいだだけ off 以外。 */
+  awake: "off" | "held" | "failed";
 };
 
 export function screen(): Promise<Screen> {

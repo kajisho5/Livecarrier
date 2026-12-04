@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { Row, Screen } from "../backend";
 import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
-import { LockButton, lineStyle, MarkGlyph, PillButton, RoundButton, troubleColor } from "./parts";
+import { AwakeMark, LockButton, lineStyle, MarkGlyph, PillButton, RoundButton, troubleColor } from "./parts";
 import symbol from "../../assets/logo/symbol-white.svg";
 
 export const STAGE_W = 1200;
@@ -77,6 +77,7 @@ export function Board({
   return (
     <div className="relative select-none" style={{ width: STAGE_W, height: STAGE_H }} lang={lang}>
       <TopBar venue={s.venue} small={words.topSmall(s.top)} big={words.topBig(s.top)}>
+        <AwakeMark awake={s.awake} held={words.awakeHeld} failed={words.awakeFailed} />
         {editable && <LockButton open={false} label={ew.editVenue} onPress={on.edit} />}
         {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
         {s.action === "stop_all" && <PillButton label={words.stopAll} primary={false} onPress={on.stopAll} />}

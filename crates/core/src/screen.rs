@@ -9,7 +9,7 @@
 
 use crate::args::VideoEncoder;
 use crate::clock::jst_hm;
-use crate::ipc::{CaptureView, DestinationView, StateView, Status};
+use crate::ipc::{Awake, CaptureView, DestinationView, StateView, Status};
 use crate::plan::enabled_outputs;
 use crate::profile::{self, Input, Output, Profile, Protocol, Slot};
 use serde::Serialize;
@@ -33,6 +33,8 @@ pub struct Screen {
     pub trunk: Line,
     /// 配信先。1つにつき1行。現場ファイルの順。
     pub rows: Vec<Row>,
+    /// スリープを防げているか（#12）。送っているあいだだけ `Off` 以外になる。
+    pub awake: Awake,
 }
 
 /// 上の帯の、いまの状態。
@@ -351,6 +353,7 @@ fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
         return_video: f.venue.map(return_view),
         trunk: Line::Idle,
         rows,
+        awake: Awake::Off,
     }
 }
 
@@ -397,6 +400,7 @@ fn sending(status: &Status, f: &Facts) -> Screen {
         return_video: profile.as_ref().map(return_view),
         trunk,
         rows,
+        awake: status.awake,
     }
 }
 
@@ -522,6 +526,7 @@ mod tests {
             on_air_sec: None,
             capture: CaptureView::Stopped,
             destinations: Vec::new(),
+            awake: Awake::Off,
         }
     }
 
@@ -548,6 +553,7 @@ mod tests {
             on_air_sec: Some(4368),
             capture: CaptureView::Running,
             destinations: dests,
+            awake: Awake::Held,
         }
     }
 
@@ -790,6 +796,30 @@ mod tests {
         assert_eq!(s.rows[0].button, None);
         // 現場ファイルが分からないので、役目と送り方は「分からない」
         assert_eq!(s.rows[0].slot, None);
+    }
+
+    #[test]
+    fn the_sleep_mark_shows_only_what_the_sender_said_while_sending() {
+        let k = keys(Key::Saved);
+        let p = profile();
+        let idle = decide(&Facts {
+            sender: Some(&idle_status()),
+            venue: Some(&p),
+            keys: &k,
+            encoder: Pick::Checking,
+        });
+        assert_eq!(idle.awake, Awake::Off);
+        for said in [Awake::Held, Awake::Failed] {
+            let mut st = on_air(vec![dest("a", StateView::Sending)]);
+            st.awake = said;
+            let s = decide(&Facts {
+                sender: Some(&st),
+                venue: None,
+                keys: &k,
+                encoder: Pick::Checking,
+            });
+            assert_eq!(s.awake, said);
+        }
     }
 
     #[test]
