@@ -1,0 +1,326 @@
+//! 窓の側：送出役につなぎ、なければ起動し、落ちたら立ち上げ直して送り直す（#43）。
+//!
+//! 送り直すか・途切れた秒数は中核（[`livecarrier_core::link`]）が決める。ここはつなぎ方だけを受け持つ。
+
+use crate::paths;
+use crate::transport::{self, Conn};
+use livecarrier_core::ipc::{
+    decode, encode, Refusal, Request, Response, Session, Status, PROTOCOL,
+};
+use livecarrier_core::link::{Link, LinkAction};
+use livecarrier_core::VERSION;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
+
+/// 答えを待つ長さ。これを過ぎたら、送出役が見えなくなったとみなす。
+pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 送出役を起動してから、つながるまで待つ長さ。
+const SPAWN_WAIT: Duration = Duration::from_secs(5);
+
+type Job = (Request, mpsc::Sender<io::Result<Response>>);
+
+/// 送出役とのつながり。読み書きは別のスレッドで行い、答えが来なければ [`ANSWER_TIMEOUT`] であきらめる。
+pub struct Client {
+    jobs: mpsc::Sender<Job>,
+}
+
+impl Client {
+    /// 送出役につなぎ、やりとりの決まりのバージョンが同じか確かめる。
+    pub fn connect(runtime_dir: &Path, sender_exe: &Path) -> io::Result<(Self, u32)> {
+        let conn = transport::connect(runtime_dir, sender_exe)?;
+        let (jobs, rx) = mpsc::channel::<Job>();
+        std::thread::spawn(move || io_loop(conn, rx));
+        let client = Self { jobs };
+        match client.request(Request::Hello {
+            protocol: PROTOCOL,
+            version: VERSION.to_owned(),
+        })? {
+            Response::Hello { protocol, pid, .. } if protocol == PROTOCOL => Ok((client, pid)),
+            Response::Hello { protocol, .. } => Err(io::Error::other(format!(
+                "the sender speaks protocol {protocol}, the window speaks {PROTOCOL}"
+            ))),
+            other => Err(io::Error::other(format!(
+                "the sender answered hello with {other:?}"
+            ))),
+        }
+    }
+
+    /// 1つ頼んで、答えを待つ。
+    pub fn request(&self, request: Request) -> io::Result<Response> {
+        let (tx, rx) = mpsc::channel();
+        self.jobs
+            .send((request, tx))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the sender is gone"))?;
+        match rx.recv_timeout(ANSWER_TIMEOUT) {
+            Ok(r) => r,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the sender did not answer",
+            )),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "the sender is gone",
+            )),
+        }
+    }
+}
+
+fn io_loop(mut conn: Conn, jobs: mpsc::Receiver<Job>) {
+    for (request, reply) in jobs {
+        let result = conn
+            .write_line(&encode(&request))
+            .and_then(|_| match conn.read_line()? {
+                Some(line) => decode::<Response>(&line)
+                    .ok_or_else(|| io::Error::other("the sender answered something unreadable")),
+                None => Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "the sender closed the connection",
+                )),
+            });
+        let failed = result.is_err();
+        let _ = reply.send(result);
+        if failed {
+            break;
+        }
+    }
+}
+
+/// 送出役を、窓とは別の処理として起動する。窓が落ちても送出役は動き続ける。
+/// 送出役の記録（標準エラー）は `log` に足していく。
+pub fn spawn_sender(sender_exe: &Path, log: &Path) -> io::Result<u32> {
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)?;
+    let mut command = Command::new(sender_exe);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(log));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(crate::win::CREATE_NO_WINDOW | crate::win::CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // 窓とは別の組にする（窓の組に届く合図で、送出役が止まらないように）
+        // SAFETY: setsid は fork のあとの子で呼んでよい関数で、ほかに何もしない
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    // 送出役が終わったら、窓の側で後片付けをする（macOS で終わった処理が残らないように）
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(pid)
+}
+
+/// 窓に知らせること。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Notice {
+    /// 送出役につないだ。
+    Connected { pid: u32 },
+    /// 送出役を起動した。
+    Spawned { pid: u32 },
+    /// 送出役のいまの状態。
+    Status(Status),
+    /// 送出役が見えなくなった。
+    Lost(String),
+    /// 送出役がつながらない（起動したが、つながらない）。
+    Unavailable(String),
+    /// 立ち上げ直した送出役に、送出を頼み直した。
+    Resent(Response),
+    /// 送出が途切れていた。`since` は送出役が見えなくなった時刻。
+    Gap { since: SystemTime, seconds: f64 },
+}
+
+/// 窓が使う、送出役との見張り。[`Supervisor::poll`] を 0.5 秒ほどごとに呼ぶ。
+pub struct Supervisor {
+    sender_exe: PathBuf,
+    runtime_dir: PathBuf,
+    client: Option<Client>,
+    link: Link,
+    origin: Instant,
+    origin_wall: SystemTime,
+    /// 送出役を起動して、まだつながっていないなら、起動した時刻。
+    last_spawn: Option<Instant>,
+}
+
+impl Supervisor {
+    pub fn new(sender_exe: PathBuf) -> io::Result<Self> {
+        Ok(Self {
+            sender_exe,
+            runtime_dir: paths::runtime_dir()?,
+            client: None,
+            link: Link::new(),
+            origin: Instant::now(),
+            origin_wall: SystemTime::now(),
+            last_spawn: None,
+        })
+    }
+
+    fn now(&self) -> Duration {
+        self.origin.elapsed()
+    }
+
+    /// つながっていなければつなぐ。送出役が動いていなければ起動する。
+    fn ensure(&mut self, notices: &mut Vec<Notice>) -> bool {
+        if self.client.is_some() {
+            return true;
+        }
+        match Client::connect(&self.runtime_dir, &self.sender_exe) {
+            Ok((client, pid)) => {
+                self.client = Some(client);
+                self.last_spawn = None;
+                notices.push(Notice::Connected { pid });
+                true
+            }
+            Err(e) => {
+                // 送出役が動いていない。起動してから SPAWN_WAIT のあいだは、つながるのを待つ
+                let waiting = self.last_spawn.is_some_and(|t| t.elapsed() < SPAWN_WAIT);
+                if !waiting {
+                    if self.last_spawn.take().is_some() {
+                        // 起動したのに、つながらなかった
+                        notices.push(Notice::Unavailable(e.to_string()));
+                    }
+                    match spawn_sender(&self.sender_exe, &paths::sender_log(&self.runtime_dir)) {
+                        Ok(pid) => {
+                            self.last_spawn = Some(Instant::now());
+                            notices.push(Notice::Spawned { pid });
+                        }
+                        Err(e) => notices.push(Notice::Unavailable(format!(
+                            "could not start {}: {e}",
+                            self.sender_exe.display()
+                        ))),
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    fn lose(&mut self, why: String, notices: &mut Vec<Notice>) {
+        self.client = None;
+        let now = self.now();
+        self.link.lost(now);
+        notices.push(Notice::Lost(why));
+    }
+
+    /// 状態を聞き、送り直しや途切れの記録が要るなら行う。
+    pub fn poll(&mut self) -> Vec<Notice> {
+        let mut notices = Vec::new();
+        if !self.ensure(&mut notices) {
+            return notices;
+        }
+        let answer = self
+            .client
+            .as_ref()
+            .expect("connected above")
+            .request(Request::Status {});
+        let status = match answer {
+            Ok(Response::Status { status }) => status,
+            Ok(other) => {
+                self.lose(format!("unexpected answer {other:?}"), &mut notices);
+                return notices;
+            }
+            Err(e) => {
+                self.lose(e.to_string(), &mut notices);
+                return notices;
+            }
+        };
+        let now = self.now();
+        for action in self.link.status(&status, now) {
+            match action {
+                LinkAction::Resend(session) => {
+                    let r = self.send_start(&session);
+                    match r {
+                        Ok(r) => notices.push(Notice::Resent(r)),
+                        Err(e) => {
+                            self.lose(e.to_string(), &mut notices);
+                            return notices;
+                        }
+                    }
+                }
+                LinkAction::RecordGap { lost_at, seconds } => notices.push(Notice::Gap {
+                    since: self.origin_wall + lost_at,
+                    seconds,
+                }),
+            }
+        }
+        notices.push(Notice::Status(status));
+        notices
+    }
+
+    fn send_start(&self, session: &Session) -> io::Result<Response> {
+        self.client
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no sender"))?
+            .request(Request::Start {
+                profile: session.profile.clone(),
+                encoder: session.encoder.clone(),
+            })
+    }
+
+    /// 利用者が始めた。
+    pub fn start(&mut self, profile: String, encoder: String) -> io::Result<Response> {
+        let mut ignored = Vec::new();
+        if !self.ensure(&mut ignored) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "the sender is not running yet",
+            ));
+        }
+        let profile_name = livecarrier_core::profile::read(&profile)
+            .map(|p| p.name)
+            .map_err(|p| io::Error::other(format!("the profile has {} problem(s)", p.len())))?;
+        let session = Session {
+            profile_name,
+            profile,
+            encoder,
+        };
+        let r = self.send_start(&session)?;
+        match &r {
+            Response::Started {}
+            | Response::Refused {
+                reason: Refusal::AlreadySending,
+            } => self.link.user_started(session),
+            _ => {}
+        }
+        Ok(r)
+    }
+
+    /// 利用者が止めた。
+    pub fn stop(&mut self) -> io::Result<Response> {
+        self.link.user_stopped();
+        self.client
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no sender"))?
+            .request(Request::Stop {})
+    }
+
+    /// 送出を止めて、送出役を終える（窓を閉じると利用者が決めたとき）。
+    pub fn quit(&mut self) -> io::Result<Response> {
+        self.link.user_stopped();
+        let r = self
+            .client
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no sender"))?
+            .request(Request::Quit {});
+        self.client = None;
+        r
+    }
+}

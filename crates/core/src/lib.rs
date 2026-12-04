@@ -1,9 +1,15 @@
 //! Livecarrier の判断のすべて（設計書 10章）。OS に依らず、機材も窓もなしでテストできる。
 //!
 //! いまはアプリの名前とバージョン、現場ファイル（#5）、FFmpeg に渡す行と伏せ字（#6）、
-//! 進み具合の読み取り、配信先ごとの状態、つなぎ直しの待ち時間（#7）を持つ。
+//! 進み具合の読み取り、配信先ごとの状態、つなぎ直しの待ち時間（#7）、
+//! 送出の行のまとめ、同梱の FFmpeg の指紋（#8）、窓と送出役のやりとり（#43）を持つ。
 
 pub mod args;
+pub mod clock;
+pub mod ipc;
+pub mod link;
+pub mod pinned;
+pub mod plan;
 pub mod profile;
 pub mod progress;
 pub mod redact;

@@ -1,0 +1,157 @@
+//! Livecarrier の送出役（#43、設計書 7.7・10章）。
+//!
+//! 窓とは別の処理として動き、同梱の FFmpeg の起動・停止・見張りと、つなぎ直しを受け持つ。
+//! 窓が落ちても送り続ける。窓は [`client`] で送出役につなぎ、状態を受け取って描き、操作を送るだけ。
+//!
+//! - 判断はすべて中核（`livecarrier-core`）を呼ぶ
+//! - 窓なしで操作する手段（コマンドなど）は持たない。頼みは窓からの同じ PC の中の通信だけで受ける
+//! - 配信キーは送出役が読む（[`keys`]）。窓とのあいだでは渡さない
+
+pub mod client;
+pub mod paths;
+pub mod transport;
+
+mod child;
+mod engine;
+mod hash;
+mod keys;
+
+#[cfg(unix)]
+pub mod guard;
+#[cfg(windows)]
+mod win;
+
+use engine::{Engine, Event};
+use livecarrier_core::ipc::{decode, encode, Request, Response};
+use std::process::ExitCode;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use transport::{Conn, Listener};
+
+/// 窓がつながっていなくて、送ってもいないとき、この長さで送出役を終える。
+pub const IDLE_EXIT: Duration = Duration::from_secs(10);
+
+/// 時間を進める間隔。
+const TICK: Duration = Duration::from_millis(250);
+
+fn log(message: impl std::fmt::Display) {
+    eprintln!("livecarrier-sender: {message}");
+}
+
+/// 送出役として動く。
+pub fn run() -> ExitCode {
+    let runtime_dir = match paths::runtime_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            log(format_args!("no private folder to work in: {e}"));
+            return ExitCode::from(2);
+        }
+    };
+
+    // 送出役が消えたら FFmpeg も止まるようにしてから、何かを起動する
+    #[cfg(windows)]
+    if let Err(e) = win::kill_children_with_me() {
+        log(format_args!(
+            "could not make FFmpeg stop together with the sender: {e}"
+        ));
+        return ExitCode::from(2);
+    }
+
+    let mut listener = match Listener::bind(&runtime_dir) {
+        Ok(Ok(l)) => l,
+        Ok(Err(transport::AlreadyRunning)) => {
+            log("another sender is already running");
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            log(format_args!("could not open the window connection: {e}"));
+            return ExitCode::from(2);
+        }
+    };
+
+    #[cfg(unix)]
+    match guard::clean_leftovers(&runtime_dir) {
+        Ok(0) => {}
+        Ok(n) => log(format_args!("stopped {n} FFmpeg left by an earlier sender")),
+        Err(e) => log(format_args!("could not look for FFmpeg left behind: {e}")),
+    }
+
+    let ffmpeg = paths::beside_this_exe(paths::FFMPEG_EXE)
+        .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
+        .unwrap_or_default();
+    let (tx, rx) = mpsc::channel::<Event>();
+    {
+        let tx = tx.clone();
+        std::thread::spawn(move || loop {
+            match listener.accept() {
+                Ok(conn) => {
+                    let tx = tx.clone();
+                    std::thread::spawn(move || serve(conn, tx));
+                }
+                Err(e) => {
+                    log(format_args!("a window could not connect: {e}"));
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+        });
+    }
+    log(format_args!("ready (pid {})", std::process::id()));
+
+    let mut engine = Engine::new(ffmpeg, runtime_dir, keys::source(), tx);
+    let mut clients = 0usize;
+    let mut alone_since = Some(Instant::now());
+    loop {
+        match rx.recv_timeout(TICK) {
+            Ok(Event::Request { request, reply }) => {
+                let _ = reply.send(engine.handle(request));
+            }
+            Ok(Event::Progress { unit, gen, block }) => engine.progress(unit, gen, block),
+            Ok(Event::ClientConnected) => {
+                clients += 1;
+                alone_since = None;
+            }
+            Ok(Event::ClientGone) => {
+                clients = clients.saturating_sub(1);
+                if clients == 0 {
+                    alone_since = Some(Instant::now());
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        engine.tick();
+        if engine.done() {
+            log("quitting as the window asked");
+            break;
+        }
+        if !engine.busy() && alone_since.is_some_and(|t| t.elapsed() >= IDLE_EXIT) {
+            log("no window and nothing to send; quitting");
+            break;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// 1つの窓とのつながり。頼みを1つ読み、答えを1つ書く。
+fn serve(mut conn: Conn, events: mpsc::Sender<Event>) {
+    let _ = events.send(Event::ClientConnected);
+    while let Ok(Some(line)) = conn.read_line() {
+        let response = match decode::<Request>(&line) {
+            Some(request) => {
+                let (reply, answer) = mpsc::channel();
+                if events.send(Event::Request { request, reply }).is_err() {
+                    break;
+                }
+                match answer.recv() {
+                    Ok(r) => r,
+                    Err(_) => break,
+                }
+            }
+            None => Response::BadRequest {},
+        };
+        if conn.write_line(&encode(&response)).is_err() {
+            break;
+        }
+    }
+    let _ = events.send(Event::ClientGone);
+}

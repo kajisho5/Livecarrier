@@ -1,0 +1,5 @@
+# 組み立てのときに置く（.github/workflows/build.yml）。リポジトリには入れない
+# - livecarrier-sender-<ターゲット>：crates/sender を組み立てたもの
+# - ffmpeg-<ターゲット>：ffmpeg/PINNED.md で固定した FFmpeg
+*
+!.gitignore

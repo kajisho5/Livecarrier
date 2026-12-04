@@ -1,0 +1,78 @@
+//! 自動確認で窓の代わりに使う（#43 の「できた判定」）。窓と同じ [`Supervisor`] で送出役につなぐ。
+//!
+//! 使い方：`window_standin <送出役の実行ファイル> [<現場ファイル> <圧縮の部品>]`
+//! 現場ファイルを渡すと、つないだあとに送出を始める（送出役がもう送っていれば始めない）。
+//! 0.5 秒ごとに状態を1行ずつ標準出力に書く。止めるまで動き続ける。
+
+use livecarrier_core::ipc::StateView;
+use livecarrier_sender::client::{Notice, Supervisor};
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let sender = PathBuf::from(args.next().expect("the sender executable"));
+    let start = match (args.next(), args.next()) {
+        (Some(profile), Some(encoder)) => Some((
+            std::fs::read_to_string(profile).expect("the profile"),
+            encoder,
+        )),
+        _ => None,
+    };
+    let mut supervisor = Supervisor::new(sender).expect("a private folder");
+    let mut started = start.is_none();
+    loop {
+        for notice in supervisor.poll() {
+            let line = match &notice {
+                Notice::Status(s) => {
+                    let states: Vec<String> = s
+                        .destinations
+                        .iter()
+                        .map(|d| format!("{}={}", d.id, name(d.state)))
+                        .collect();
+                    if !started {
+                        if s.session.is_none() {
+                            let (profile, encoder) = start.clone().unwrap();
+                            let r = supervisor.start(profile, encoder);
+                            println!("standin: start -> {r:?}");
+                        }
+                        started = true;
+                    }
+                    format!(
+                        "status active={} capture={:?} {}",
+                        s.session.is_some(),
+                        s.capture,
+                        states.join(" ")
+                    )
+                }
+                Notice::Gap { since, seconds } => format!(
+                    "gap since={:.3} seconds={seconds:.1}",
+                    since
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs_f64()
+                ),
+                other => format!("{other:?}"),
+            };
+            let t = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs_f64();
+            println!("{t:.3} {line}");
+        }
+        let _ = std::io::stdout().flush();
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn name(s: StateView) -> &'static str {
+    match s {
+        StateView::Stopped => "stopped",
+        StateView::Connecting => "connecting",
+        StateView::Sending => "sending",
+        StateView::Reconnecting => "reconnecting",
+        StateView::FailedAuth => "failed_auth",
+        StateView::FailedStart => "failed_start",
+    }
+}

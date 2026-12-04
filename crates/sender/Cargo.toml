@@ -1,0 +1,35 @@
+[package]
+name = "livecarrier-sender"
+description = "Livecarrier sender: runs the bundled FFmpeg apart from the window, so that a window crash does not stop the stream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "livecarrier-sender"
+path = "src/main.rs"
+
+[features]
+# 自動確認だけで使う。配信キーを環境変数 LIVECARRIER_TEST_KEY から読む（#43 の自動確認）。
+# 配る組み立てには入れない（鍵の保管場所から読むのは #10）。
+test-keys = []
+
+[dependencies]
+livecarrier-core = { path = "../core" }
+sha2 = "0.11.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }

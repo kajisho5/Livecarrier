@@ -1760,6 +1760,7 @@ name = "livecarrier"
 version = "0.0.1"
 dependencies = [
  "livecarrier-core",
+ "livecarrier-sender",
  "serde",
  "tauri",
  "tauri-build",
@@ -1771,6 +1772,16 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "livecarrier-sender"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "livecarrier-core",
+ "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
