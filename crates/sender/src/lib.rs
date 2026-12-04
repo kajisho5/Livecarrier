@@ -13,7 +13,7 @@ pub mod transport;
 
 mod child;
 mod engine;
-mod hash;
+pub mod hash;
 mod keys;
 
 #[cfg(unix)]

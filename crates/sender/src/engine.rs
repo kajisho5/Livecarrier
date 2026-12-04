@@ -4,7 +4,7 @@
 //! ここは、中核が「起動して」「止めて」と言ったとおりに処理を動かし、出来事を中核へ渡すだけ。
 
 use crate::child::{self, Proc};
-use crate::hash::sha256_file;
+use crate::hash::check_pinned;
 use crate::keys::KeySource;
 use livecarrier_core::args::{Os, VideoEncoder};
 use livecarrier_core::ipc::{
@@ -223,14 +223,7 @@ impl Engine {
     /// 同梱の FFmpeg があり、指紋が固定した値と合うか。
     fn check_ffmpeg(&self) -> Result<(), Refusal> {
         let pinned = pinned::ffmpeg_for_this_build().ok_or(Refusal::FfmpegNotPinned)?;
-        if !self.ffmpeg.is_file() {
-            return Err(Refusal::FfmpegMissing);
-        }
-        match sha256_file(&self.ffmpeg) {
-            Ok(h) if h == pinned.sha256 => Ok(()),
-            Ok(_) => Err(Refusal::FfmpegMismatch),
-            Err(_) => Err(Refusal::FfmpegMissing),
-        }
+        check_pinned(&self.ffmpeg, &pinned)
     }
 
     fn spawn_dest(&self, running: &mut Running, i: usize, now: Duration) {

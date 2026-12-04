@@ -8,6 +8,7 @@ pub mod args;
 pub mod clock;
 pub mod ipc;
 pub mod link;
+pub mod macho;
 pub mod pinned;
 pub mod plan;
 pub mod profile;
