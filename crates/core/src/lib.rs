@@ -1,11 +1,14 @@
 //! Livecarrier の判断のすべて（設計書 10章）。OS に依らず、機材も窓もなしでテストできる。
 //!
-//! いまはアプリの名前とバージョン、現場ファイル（#5）、FFmpeg に渡す行と伏せ字（#6）を持つ。
-//! 進み具合、状態、つなぎ直しは #7 で足す。
+//! いまはアプリの名前とバージョン、現場ファイル（#5）、FFmpeg に渡す行と伏せ字（#6）、
+//! 進み具合の読み取り、配信先ごとの状態、つなぎ直しの待ち時間（#7）を持つ。
 
 pub mod args;
 pub mod profile;
+pub mod progress;
 pub mod redact;
+pub mod retry;
+pub mod state;
 
 /// 画面と記録に出すアプリの名前。
 pub const APP_NAME: &str = "Livecarrier";
