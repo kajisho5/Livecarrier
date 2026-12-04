@@ -5,6 +5,8 @@
 //! - 伏せていない行を記録の関数に渡せないこと（`src/redact.rs` の compile_fail の例）
 
 use livecarrier_core::args::{self, ArgsProblem, Os, VideoEncoder};
+use livecarrier_core::check::Picked;
+use livecarrier_core::devices::DeviceId;
 use livecarrier_core::profile::{self, Input, Output, Profile, Protocol, Slot};
 use livecarrier_core::redact::{redact, StreamKey, MASK};
 use std::path::Path;
@@ -23,6 +25,26 @@ fn design_sample() -> Profile {
         .unwrap()
         .0;
     profile::read(block).unwrap()
+}
+
+/// Windows の機器の識別（FFmpeg の一覧の「Alternative name」。FFmpeg は `:` を `_` に直して出す）。架空の値。
+fn windows_picked() -> Picked {
+    Picked {
+        video: DeviceId::Dshow {
+            alternative_name: r"@device_pnp_\\?\usb#vid_0001&pid_0002#5&1a2b3c4d&0&1#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global".into(),
+        },
+        audio: DeviceId::Dshow {
+            alternative_name: r"@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\wave_{00000000-0000-0000-0000-000000000001}".into(),
+        },
+    }
+}
+
+/// macOS の機器の識別（FFmpeg の一覧の番号）。
+fn macos_picked() -> Picked {
+    Picked {
+        video: DeviceId::Avfoundation { index: 1 },
+        audio: DeviceId::Avfoundation { index: 0 },
+    }
 }
 
 fn key(k: &str) -> StreamKey {
@@ -46,7 +68,14 @@ fn encode_tail(encoder: &str) -> Vec<&str> {
 #[test]
 fn capture_line_on_windows() {
     let p = design_sample();
-    let line = args::capture(&p, Os::Windows, VideoEncoder::Nvenc, &[40100, 40101]).unwrap();
+    let line = args::capture(
+        &p,
+        Os::Windows,
+        VideoEncoder::Nvenc,
+        Some(&windows_picked()),
+        &[40100, 40101],
+    )
+    .unwrap();
     let mut want: Vec<&str> = HEAD.to_vec();
     want.extend([
         "-f",
@@ -56,7 +85,7 @@ fn capture_line_on_windows() {
         "-framerate",
         "60000/1001",
         "-i",
-        "video=Delta Capture 4K:audio=Nimbus Audio 8",
+        "video=@device_pnp_\\\\?\\usb#vid_0001&pid_0002#5&1a2b3c4d&0&1#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\\global:audio=@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\\wave_{00000000-0000-0000-0000-000000000001}",
         "-map",
         "0:v",
         "-map",
@@ -69,7 +98,14 @@ fn capture_line_on_windows() {
 #[test]
 fn capture_line_on_macos() {
     let p = design_sample();
-    let line = args::capture(&p, Os::MacOs, VideoEncoder::VideoToolbox, &[40100, 40101]).unwrap();
+    let line = args::capture(
+        &p,
+        Os::MacOs,
+        VideoEncoder::VideoToolbox,
+        Some(&macos_picked()),
+        &[40100, 40101],
+    )
+    .unwrap();
     let mut want: Vec<&str> = HEAD.to_vec();
     want.extend([
         "-f",
@@ -79,7 +115,7 @@ fn capture_line_on_macos() {
         "-framerate",
         "60000/1001",
         "-i",
-        "Delta Capture 4K:Nimbus Audio 8",
+        "1:0",
         "-map",
         "0:v",
         "-map",
@@ -97,7 +133,7 @@ fn capture_line_with_test_signal() {
         (Os::Windows, VideoEncoder::MediaFoundation),
         (Os::MacOs, VideoEncoder::VideoToolbox),
     ] {
-        let line = args::capture(&p, os, enc, &[40100, 40101]).unwrap();
+        let line = args::capture(&p, os, enc, None, &[40100, 40101]).unwrap();
         let mut want: Vec<&str> = HEAD.to_vec();
         want.extend([
             "-re",
@@ -129,37 +165,84 @@ fn every_windows_encoder_builds() {
         VideoEncoder::Amf,
         VideoEncoder::MediaFoundation,
     ] {
-        let line = args::capture(&p, Os::Windows, enc, &[40100]).unwrap();
+        let line = args::capture(&p, Os::Windows, enc, Some(&windows_picked()), &[40100]).unwrap();
         assert!(line
             .args_for_spawn()
             .contains(&enc.ffmpeg_name().to_owned()));
         assert_eq!(
-            args::capture(&p, Os::MacOs, enc, &[40100]),
+            args::capture(&p, Os::MacOs, enc, Some(&windows_picked()), &[40100]),
             Err(ArgsProblem::EncoderNotForOs)
         );
     }
     assert_eq!(
-        args::capture(&p, Os::Windows, VideoEncoder::VideoToolbox, &[40100]),
+        args::capture(
+            &p,
+            Os::Windows,
+            VideoEncoder::VideoToolbox,
+            Some(&windows_picked()),
+            &[40100]
+        ),
         Err(ArgsProblem::EncoderNotForOs)
     );
 }
 
 #[test]
-fn device_names_with_colons_are_refused() {
-    let mut p = design_sample();
-    p.input = Input::Device {
-        video: "Delta Capture 4K: HDMI".into(),
-        audio: "Nimbus Audio 8".into(),
-    };
+fn devices_are_passed_by_their_ids_not_their_names() {
+    let p = design_sample();
+    // 識別がなければ行を作らない（名前で FFmpeg に頼まない。#57）
     for (os, enc) in [
         (Os::Windows, VideoEncoder::Nvenc),
         (Os::MacOs, VideoEncoder::VideoToolbox),
     ] {
         assert_eq!(
-            args::capture(&p, os, enc, &[40100]),
-            Err(ArgsProblem::DeviceNameHasColon)
+            args::capture(&p, os, enc, None, &[40100]),
+            Err(ArgsProblem::DeviceNotPicked)
         );
     }
+    // ほかの OS の識別は使わない
+    assert_eq!(
+        args::capture(
+            &p,
+            Os::MacOs,
+            VideoEncoder::VideoToolbox,
+            Some(&windows_picked()),
+            &[40100]
+        ),
+        Err(ArgsProblem::DeviceIdNotForOs)
+    );
+    assert_eq!(
+        args::capture(
+            &p,
+            Os::Windows,
+            VideoEncoder::Nvenc,
+            Some(&macos_picked()),
+            &[40100]
+        ),
+        Err(ArgsProblem::DeviceIdNotForOs)
+    );
+    // 区切りの `:` が入った識別は使わない
+    let mut colon = windows_picked();
+    colon.video = DeviceId::Dshow {
+        alternative_name: "@device_pnp_a:b".into(),
+    };
+    assert_eq!(
+        args::capture(&p, Os::Windows, VideoEncoder::Nvenc, Some(&colon), &[40100]),
+        Err(ArgsProblem::DeviceIdHasColon)
+    );
+    // 名前に `:` があっても、識別で渡すので行を作れる
+    let mut named = p.clone();
+    named.input = Input::Device {
+        video: "Delta Capture 4K: HDMI".into(),
+        audio: "Nimbus Audio 8".into(),
+    };
+    assert!(args::capture(
+        &named,
+        Os::MacOs,
+        VideoEncoder::VideoToolbox,
+        Some(&macos_picked()),
+        &[40100]
+    )
+    .is_ok());
 }
 
 #[test]
@@ -397,10 +480,28 @@ fn urls_are_masked_even_without_the_key() {
 #[test]
 fn capture_line_has_nothing_to_hide() {
     let p = design_sample();
-    let line = args::capture(&p, Os::Windows, VideoEncoder::Nvenc, &[40100]).unwrap();
+    let line = args::capture(
+        &p,
+        Os::Windows,
+        VideoEncoder::Nvenc,
+        Some(&windows_picked()),
+        &[40100],
+    )
+    .unwrap();
     // 伏せても形が変わらない（キーがないので、余計に伏せていない）
+    let (
+        DeviceId::Dshow {
+            alternative_name: v,
+        },
+        DeviceId::Dshow {
+            alternative_name: a,
+        },
+    ) = (windows_picked().video, windows_picked().audio)
+    else {
+        unreachable!()
+    };
     assert_eq!(
         line.redacted().as_str(),
-        "-hide_banner -nostats -progress pipe:1 -f dshow -video_size 1920x1080 -framerate 60000/1001 -i \"video=Delta Capture 4K:audio=Nimbus Audio 8\" -map 0:v -map 0:a -c:v h264_nvenc -pix_fmt nv12 -b:v 6000k -g 120 -c:a aac -b:a 160k -ar 48000 -ac 2 -f tee [f=mpegts:onfail=ignore]udp://127.0.0.1:40100?pkt_size=1316"
+        format!("-hide_banner -nostats -progress pipe:1 -f dshow -video_size 1920x1080 -framerate 60000/1001 -i video={v}:audio={a} -map 0:v -map 0:a -c:v h264_nvenc -pix_fmt nv12 -b:v 6000k -g 120 -c:a aac -b:a 160k -ar 48000 -ac 2 -f tee [f=mpegts:onfail=ignore]udp://127.0.0.1:40100?pkt_size=1316")
     );
 }

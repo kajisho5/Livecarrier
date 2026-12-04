@@ -4,7 +4,9 @@
 //! - 現場の名前を変えたら、配信キーを新しい名前の下へ移す。配信先を消したら、その配信キーも消す（[`key_changes`]）
 //! - 入力の欄の下に出す確認（機器が見つかるか、その解像度とコマ数を出せるか、圧縮の部品）を決める（[`input_edit`]）
 
-use crate::devices::{DeviceId, Devices, Listed, Mode};
+use crate::check::{find_audio, find_video};
+use crate::devices::{Devices, Listed};
+use crate::ipc::Refusal;
 use crate::profile::{Audio, Fps, Input, Monitor, Profile, Role, Video};
 use crate::screen::{fps_text, Compress, Pick};
 use serde::Serialize;
@@ -191,7 +193,7 @@ pub enum CheckMark {
 }
 
 /// 入力の欄の下に出す確認の1つ。
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Say {
     /// 映像の機器が見つかり、この解像度とコマ数を出せる。
@@ -212,10 +214,14 @@ pub enum Say {
     VideoModesUnknown { name: String },
     /// 映像の機器が一覧にない。
     VideoMissing { name: String },
+    /// 同じ名前の映像の機器が2つ以上ある。どれを使うか決められない（#57）。
+    VideoSameName { name: String, count: usize },
     /// 音声の機器が見つかった。
     AudioFound { name: String },
     /// 音声の機器が一覧にない。
     AudioMissing { name: String },
+    /// 同じ名前の音声の機器が2つ以上ある。どれを使うか決められない（#57）。
+    AudioSameName { name: String, count: usize },
     /// 機器の名前は出たが、種類を FFmpeg が読めなかった。
     Unclear { name: String },
     /// 機器の一覧を取っている最中。
@@ -226,9 +232,25 @@ pub enum Say {
     TestSignal,
     /// 圧縮の部品。
     Compressor { compress: Compress },
+    /// 開始前の点検：映像と音声の機器が、名前がちょうど同じもの1つずつ見つかり、映像はこの解像度とコマ数を出せる。
+    CaptureFound { video: String, audio: String },
+    /// 開始前の点検：「使う」配信先のキーがすべて入っている。
+    KeysSaved,
+    /// 開始前の点検：この配信先のキーが入っていない。
+    KeyMissing { label: String },
+    /// 開始前の点検：この配信先のキーが入っているか分からない。
+    KeyUnknown { label: String },
+    /// 開始前の点検：「使う」配信先がない。
+    NoOutputs,
+    /// 開始前の点検：同梱の FFmpeg の指紋が、固定した値と合った。
+    FfmpegVerified { version: &'static str },
+    /// 開始前の点検：同梱の FFmpeg の指紋をまだ確かめていない。
+    FfmpegChecking,
+    /// 開始前の点検：同梱の FFmpeg を使えない。
+    FfmpegProblem { refusal: Refusal },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Check {
     pub mark: CheckMark,
     pub say: Say,
@@ -280,8 +302,8 @@ pub fn input_edit(profile: &Profile, devices: Option<&Devices>, pick: Pick) -> I
             say: Say::DevicesChecking,
         }),
         (Input::Device { video, audio }, Some(d)) => {
-            checks.push(video_check(video, &profile.video, d));
-            checks.push(audio_check(audio, d));
+            checks.push(find_video(video, &profile.video, d).map_or_else(|c| c, |(_, c)| c));
+            checks.push(find_audio(audio, d).map_or_else(|c| c, |(_, c)| c));
         }
     }
     let compress = Compress::from(pick);
@@ -324,111 +346,10 @@ fn choices(listed: Option<Option<Vec<String>>>, now: Option<&str>) -> Choices {
     }
 }
 
-fn unclear(name: &str, d: &Devices) -> Option<Check> {
-    d.unclear.iter().any(|u| u.name == name).then(|| Check {
-        mark: CheckMark::Unknown,
-        say: Say::Unclear {
-            name: name.to_owned(),
-        },
-    })
-}
-
-fn video_check(name: &str, video: &Video, d: &Devices) -> Check {
-    let Listed::Known(list) = &d.video else {
-        return Check {
-            mark: CheckMark::Unknown,
-            say: Say::DevicesUnknown,
-        };
-    };
-    let Some(found) = list.iter().find(|v| v.name == name && !v.screen) else {
-        return unclear(name, d).unwrap_or(Check {
-            mark: CheckMark::Look,
-            say: Say::VideoMissing {
-                name: name.to_owned(),
-            },
-        });
-    };
-    let fps = fps_text(video.fps.num, video.fps.den);
-    let name = name.to_owned();
-    let (width, height) = (video.width, video.height);
-    match &found.modes {
-        Listed::Known(modes) => {
-            let macos = matches!(found.id, DeviceId::Avfoundation { .. });
-            if modes.iter().any(|m| offers(m, video, macos)) {
-                Check {
-                    mark: CheckMark::Ok,
-                    say: Say::VideoOffers {
-                        name,
-                        width,
-                        height,
-                        fps,
-                    },
-                }
-            } else {
-                Check {
-                    mark: CheckMark::Look,
-                    say: Say::VideoDoesNotOffer {
-                        name,
-                        width,
-                        height,
-                        fps,
-                    },
-                }
-            }
-        }
-        Listed::Unknown(_) => Check {
-            mark: CheckMark::Unknown,
-            say: Say::VideoModesUnknown { name },
-        },
-    }
-}
-
-/// 機器の形の1つが、この解像度とコマ数を出せるか。
-/// macOS の FFmpeg は頼んだコマ数を `max_fps` とだけ比べる（差が 0.01 未満なら合う。`devices` の説明）。
-/// Windows は `min_fps`〜`max_fps` の範囲にあれば合うとする（端は 0.01 まで許す）。
-fn offers(m: &Mode, v: &Video, macos: bool) -> bool {
-    let fps = f64::from(v.fps.num) / f64::from(v.fps.den);
-    let size = (m.min_width..=m.max_width).contains(&v.width)
-        && (m.min_height..=m.max_height).contains(&v.height);
-    let rate = if macos {
-        (m.max_fps - fps).abs() < 0.01
-    } else {
-        fps >= m.min_fps - 0.01 && fps <= m.max_fps + 0.01
-    };
-    size && rate
-}
-
-fn audio_check(name: &str, d: &Devices) -> Check {
-    let Listed::Known(list) = &d.audio else {
-        return Check {
-            mark: CheckMark::Unknown,
-            say: Say::DevicesUnknown,
-        };
-    };
-    let with_video = match &d.video {
-        Listed::Known(v) => v.iter().any(|v| v.also_audio && v.name == name),
-        Listed::Unknown(_) => false,
-    };
-    if with_video || list.iter().any(|a| a.name == name) {
-        return Check {
-            mark: CheckMark::Ok,
-            say: Say::AudioFound {
-                name: name.to_owned(),
-            },
-        };
-    }
-    unclear(name, d).unwrap_or(Check {
-        mark: CheckMark::Look,
-        say: Say::AudioMissing {
-            name: name.to_owned(),
-        },
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::devices::{AudioDevice, Format, VideoDevice, Why};
+    use crate::devices::{AudioDevice, DeviceId, Format, Mode, VideoDevice, Why};
     use crate::profile::{self, Output, Protocol, Slot};
     use crate::screen::Pick;
 

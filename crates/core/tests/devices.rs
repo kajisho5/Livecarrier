@@ -328,6 +328,7 @@ fn status(session: bool, state: StateView) -> Status {
             profile_name: "サンプル会場A".into(),
             profile: "{}".into(),
             encoder: "libx264".into(),
+            devices: None,
             outputs: vec!["main".into()],
         }),
         on_air_sec: session.then_some(1),

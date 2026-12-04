@@ -158,6 +158,7 @@ fn run() -> Result<(), String> {
             Request::Start {
                 profile: profile_text.clone(),
                 encoder,
+                devices: None,
                 outputs: vec![output.id.clone()],
             },
             "start",

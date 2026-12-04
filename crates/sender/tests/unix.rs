@@ -151,6 +151,7 @@ fn talks_to_the_window_and_quits_when_asked() {
             .request(Request::Start {
                 profile: "{}".into(),
                 encoder: "h264_mf".into(),
+                devices: None,
                 outputs: vec!["main".into()],
             })
             .unwrap(),

@@ -13,7 +13,7 @@
 //! このときも「ない」とは決めない。
 
 use crate::ipc::{CaptureView, Refusal, StateView, Status};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 一覧を取るときの FFmpeg の行の頭。ログの各行に重さ（`[info]` など）を付け、同じ行をまとめないようにする。
 const HEAD: [&str; 4] = ["-hide_banner", "-nostdin", "-loglevel", "repeat+level+info"];
@@ -60,8 +60,8 @@ pub enum Why {
 }
 
 /// FFmpeg で機器を選ぶときの名前。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "via", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "via", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeviceId {
     /// Windows：FFmpeg の「Alternative name」。同じ名前の機器が2つあっても見分けられる。
     Dshow { alternative_name: String },

@@ -9,6 +9,8 @@
 //! - 監視の行は、見せ方（画像の大きさ・形）を決める #14 で足す
 //! - 決められないときは行を作らず、理由を返す
 
+use crate::check::Picked;
+use crate::devices::DeviceId;
 use crate::profile::{Input, Output, Profile, Protocol};
 use crate::redact::{percent_encode, CommandLine, StreamKey};
 
@@ -113,8 +115,12 @@ pub enum ArgsProblem {
     ZeroPort,
     /// 受け渡しの口の番号が重なっている。
     DuplicatePort,
-    /// 機器の名前に `:` がある。FFmpeg の書き方では区切りと見分けられない（文書に書き方がない）。
-    DeviceNameHasColon,
+    /// 機器を使う現場なのに、FFmpeg に渡す機器の識別がない（開始前の点検で決める。#57）。
+    DeviceNotPicked,
+    /// 機器の識別が、この OS のものではない。
+    DeviceIdNotForOs,
+    /// 機器の識別に `:` がある。FFmpeg の書き方では区切りと見分けられない（Windows の FFmpeg は一覧に出すときに `_` に直す）。
+    DeviceIdHasColon,
     /// RTMP の URL に `?` か `#` があり、キーをどこに足すか決められない。
     RtmpUrlHasQuery,
     /// SRT の URL に `#` があり、`streamid` をどこに足すか決められない。
@@ -173,10 +179,13 @@ pub fn gop_frames(profile: &Profile) -> u64 {
 }
 
 /// 取り込み・圧縮の行。`handoff_ports` は送る配信先ごとの受け渡しの口（並びは送り出しの行と合わせる）。
+/// `picked` は機器を使うときに FFmpeg に渡す識別（開始前の点検で、名前がちょうど同じ機器から決めたもの。#57）。
+/// 名前は渡さない。FFmpeg は名前を頭だけで比べる（macOS）、同じ名前の先のほうを開く（Windows）ため。
 pub fn capture(
     profile: &Profile,
     os: Os,
     encoder: VideoEncoder,
+    picked: Option<&Picked>,
     handoff_ports: &[u16],
 ) -> Result<CommandLine, ArgsProblem> {
     if encoder.os() != os {
@@ -200,13 +209,29 @@ pub fn capture(
             ));
             args.extend(["-map", "0:v", "-map", "1:a"].map(s));
         }
-        Input::Device { video, audio } => {
-            if video.contains(':') || audio.contains(':') {
-                return Err(ArgsProblem::DeviceNameHasColon);
-            }
-            let (format, input) = match os {
-                Os::Windows => ("dshow", format!("video={video}:audio={audio}")),
-                Os::MacOs => ("avfoundation", format!("{video}:{audio}")),
+        Input::Device { .. } => {
+            let picked = picked.ok_or(ArgsProblem::DeviceNotPicked)?;
+            let (format, input) = match (os, &picked.video, &picked.audio) {
+                (
+                    Os::Windows,
+                    DeviceId::Dshow {
+                        alternative_name: video,
+                    },
+                    DeviceId::Dshow {
+                        alternative_name: audio,
+                    },
+                ) => {
+                    if video.contains(':') || audio.contains(':') {
+                        return Err(ArgsProblem::DeviceIdHasColon);
+                    }
+                    ("dshow", format!("video={video}:audio={audio}"))
+                }
+                (
+                    Os::MacOs,
+                    DeviceId::Avfoundation { index: video },
+                    DeviceId::Avfoundation { index: audio },
+                ) => ("avfoundation", format!("{video}:{audio}")),
+                _ => return Err(ArgsProblem::DeviceIdNotForOs),
             };
             // 機器に現場ファイルの大きさと速さを頼む。合わない機器なら FFmpeg が始まらない（推測で縮めない）
             args.extend([
@@ -363,19 +388,19 @@ mod tests {
         let p = profile(30, 1, 2);
         let enc = VideoEncoder::Nvenc;
         assert_eq!(
-            capture(&p, Os::Windows, enc, &[]),
+            capture(&p, Os::Windows, enc, None, &[]),
             Err(ArgsProblem::NoHandoff)
         );
         assert_eq!(
-            capture(&p, Os::Windows, enc, &[0]),
+            capture(&p, Os::Windows, enc, None, &[0]),
             Err(ArgsProblem::ZeroPort)
         );
         assert_eq!(
-            capture(&p, Os::Windows, enc, &[40000, 40001, 40000]),
+            capture(&p, Os::Windows, enc, None, &[40000, 40001, 40000]),
             Err(ArgsProblem::DuplicatePort)
         );
         assert_eq!(
-            capture(&p, Os::MacOs, enc, &[40000]),
+            capture(&p, Os::MacOs, enc, None, &[40000]),
             Err(ArgsProblem::EncoderNotForOs)
         );
     }

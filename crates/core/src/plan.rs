@@ -4,6 +4,7 @@
 //! 取り込み・圧縮の行と送り出しの行で同じ順に並べる。
 
 use crate::args::{capture, forward, ArgsProblem, Os, VideoEncoder};
+use crate::check::Picked;
 use crate::profile::{Output, Profile};
 use crate::redact::{CommandLine, StreamKey};
 
@@ -54,11 +55,12 @@ pub fn enabled_ids(profile: &Profile) -> Vec<String> {
 }
 
 /// 行をまとめて作る。`ports` は送る配信先ごとの受け渡しの口（[`enabled_outputs`] と同じ順）。
-/// `key_for` は配信先のキーを鍵の保管場所から読む。
+/// `key_for` は配信先のキーを鍵の保管場所から読む。`picked` は機器の識別（[`capture`] の説明）。
 pub fn plan(
     profile: &Profile,
     os: Os,
     encoder: VideoEncoder,
+    picked: Option<&Picked>,
     ports: &[u16],
     key_for: impl Fn(&Output) -> Option<StreamKey>,
 ) -> Result<Plan, PlanProblem> {
@@ -84,6 +86,6 @@ pub fn plan(
             line,
         });
     }
-    let capture = capture(profile, os, encoder, ports).map_err(PlanProblem::Capture)?;
+    let capture = capture(profile, os, encoder, picked, ports).map_err(PlanProblem::Capture)?;
     Ok(Plan { capture, forwards })
 }

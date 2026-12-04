@@ -7,6 +7,7 @@ use crate::child::{self, Proc};
 use crate::hash::check_pinned;
 use crate::keys::KeySource;
 use livecarrier_core::args::{capture, forward, Os, VideoEncoder};
+use livecarrier_core::check::Picked;
 use livecarrier_core::ipc::{
     Awake, CaptureView, DestinationView, Refusal, Request, Response, Session, Status, PROTOCOL,
 };
@@ -134,8 +135,9 @@ impl Engine {
             Request::Start {
                 profile,
                 encoder,
+                devices,
                 outputs,
-            } => match self.start(profile, encoder, outputs) {
+            } => match self.start(profile, encoder, devices, outputs) {
                 Ok(()) => Response::Started {},
                 Err(reason) => {
                     log(format_args!("did not start: {reason:?}"));
@@ -178,6 +180,7 @@ impl Engine {
         &mut self,
         profile_text: String,
         encoder_name: String,
+        devices: Option<Picked>,
         wanted: Vec<String>,
     ) -> Result<(), Refusal> {
         if self.running.is_some() {
@@ -206,8 +209,8 @@ impl Engine {
         }
         self.check_ffmpeg()?;
         let ports = free_ports(outputs.len()).ok_or(Refusal::NoHandoffPort)?;
-        let capture_line =
-            capture(&profile, os, encoder, &ports).map_err(|_| Refusal::BadCapture)?;
+        let capture_line = capture(&profile, os, encoder, devices.as_ref(), &ports)
+            .map_err(|_| Refusal::BadCapture)?;
         let mut dests: Vec<DestUnit> = outputs
             .iter()
             .zip(&ports)
@@ -237,6 +240,7 @@ impl Engine {
                 profile_name: profile.name.clone(),
                 profile: profile_text,
                 encoder: encoder_name,
+                devices,
                 outputs: Vec::new(),
             },
             began: now,
