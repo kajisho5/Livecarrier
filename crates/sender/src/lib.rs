@@ -17,6 +17,7 @@ pub mod encoders;
 pub mod paths;
 pub mod save;
 pub mod transport;
+pub mod trial;
 
 mod child;
 mod engine;

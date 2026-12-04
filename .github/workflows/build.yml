@@ -223,6 +223,21 @@ jobs:
             [ "$whole" != 42dfdcf4467ae20e63d2e88ccffcd149796264d3e04d8274f890b2fe0a7b9e40 ] || { echo "signing did not change the file"; exit 1; }
           fi
           "target/release/examples/check_ffmpeg$EXT" "target/release/ffmpeg$EXT" ${{ matrix.target }}
+      - name: Try encoding before starting
+        # #36：開始前の試し圧縮を、同梱の FFmpeg とテスト信号で動かし、実時間の何倍で圧縮できたかを残す
+        # （記録は docs/verification/2026-12-trial-encode.md）。間に合わないのは測った結果なので失敗にしない。
+        # 確かめられなかった（「分からない」）ときだけ失敗にする
+        env:
+          EXT: ${{ matrix.ext }}
+          ENCODER: ${{ matrix.encoder }}
+        run: |
+          mkdir -p build/sender-e2e
+          for q in "1280x720 30 3000" "1920x1080 30 6000" "1920x1080 60000/1001 6000" "1920x1080 60000/1001 9000"; do
+            set -- $q
+            echo "### $1 $2 ${3}k" | tee -a build/sender-e2e/trial.txt
+            "target/release/examples/try_encode$EXT" "target/release/ffmpeg$EXT" "$ENCODER" "$1" "$2" "$3" | tee -a build/sender-e2e/trial.txt
+          done
+          { echo '## Trial encode'; echo '```'; grep '^trial: ' build/sender-e2e/trial.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
       - name: A changed FFmpeg is refused
         env:
           EXT: ${{ matrix.ext }}

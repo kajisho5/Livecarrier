@@ -260,6 +260,17 @@ pub enum Say {
     },
     /// 開始前の点検：Livecanary の結果が分からない。
     CanaryUnknown { why: crate::canary::Why },
+    /// 開始前の試し圧縮をしている最中（#36）。`quality` は「1080p 59.94」の形。
+    TrialRunning { quality: String },
+    /// 開始前の試し圧縮：実時間で圧縮できた。`hundredths` は実時間の何倍か（百分の一の単位）。
+    TrialKept { quality: String, hundredths: u32 },
+    /// 開始前の試し圧縮：実時間に間に合わなかった。
+    TrialTooSlow { quality: String, hundredths: u32 },
+    /// 開始前の試し圧縮：確かめられなかった。
+    TrialUnknown {
+        quality: String,
+        why: crate::trial::Why,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

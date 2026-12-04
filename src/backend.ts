@@ -193,7 +193,14 @@ export type Say =
   | { kind: "ffmpeg_problem"; refusal: { kind: string } }
   | { kind: "canary_clear" }
   | { kind: "canary_findings"; count: number; first: { en: string; ja: string } | null }
-  | { kind: "canary_unknown"; why: CanaryWhy };
+  | { kind: "canary_unknown"; why: CanaryWhy }
+  | { kind: "trial_running"; quality: string }
+  | { kind: "trial_kept"; quality: string; hundredths: number }
+  | { kind: "trial_too_slow"; quality: string; hundredths: number }
+  | { kind: "trial_unknown"; quality: string; why: TrialWhy };
+
+/** 試し圧縮で確かめられなかった理由（#36、`crates/core/src/trial.rs`）。 */
+export type TrialWhy = "not_run" | "failed" | "too_short";
 
 /** Livecanary の結果が分からない理由（#22、`crates/core/src/canary.rs`）。 */
 export type CanaryWhy =
