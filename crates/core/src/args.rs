@@ -1,0 +1,310 @@
+//! FFmpeg に渡す行の組み立て（イシュー #6、設計書 7.1・7.2）。
+//!
+//! 方式X：取り込み・圧縮の処理が、配信先ごとに PC の中の UDP（127.0.0.1）へ MPEG-TS を書き、
+//! 送り出しの処理が配信先ごとにそれを読んで、再圧縮せずに配信先へ送る。
+//!
+//! - 行は引数の並びで持つ（シェルを通さない）。返すのは [`CommandLine`] で、記録に出すときは伏せる
+//! - 行に入れる設定は、M0 の検証（`docs/verification/2026-12-send-method.md`、`scripts/verify/`）で
+//!   動いたものと、公式の文書に書かれたものだけ。根拠は設計書 7.8 に書く
+//! - 監視の行は、見せ方（画像の大きさ・形）を決める #14 で足す
+//! - 決められないときは行を作らず、理由を返す
+
+use crate::profile::{Input, Output, Profile, Protocol};
+use crate::redact::{percent_encode, CommandLine, StreamKey};
+
+/// 受け渡しの UDP の宛先。PC の外へは出さない。
+pub const HANDOFF_HOST: &str = "127.0.0.1";
+/// 受け渡しの1つのパケットの大きさ（MPEG-TS の 188 バイト × 7）。検証と同じ値。
+pub const HANDOFF_PACKET: u32 = 1316;
+/// 映像の画素の並び。検証で全部の圧縮の部品が受け取れた値。
+pub const PIX_FMT: &str = "nv12";
+/// テスト信号の音の高さ（Hz）。検証と同じ値。
+pub const TEST_TONE_HZ: u32 = 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Windows,
+    MacOs,
+}
+
+/// 映像の圧縮の部品（設計書 5.3）。どれを使うかは開始前の点検で決める（#12）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoEncoder {
+    Nvenc,
+    Qsv,
+    Amf,
+    MediaFoundation,
+    VideoToolbox,
+}
+
+impl VideoEncoder {
+    pub fn ffmpeg_name(self) -> &'static str {
+        match self {
+            Self::Nvenc => "h264_nvenc",
+            Self::Qsv => "h264_qsv",
+            Self::Amf => "h264_amf",
+            Self::MediaFoundation => "h264_mf",
+            Self::VideoToolbox => "h264_videotoolbox",
+        }
+    }
+
+    pub fn os(self) -> Os {
+        match self {
+            Self::VideoToolbox => Os::MacOs,
+            _ => Os::Windows,
+        }
+    }
+}
+
+/// 行を作れなかった理由。値（機器の名前や URL）は入れない。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArgsProblem {
+    /// この OS では使えない圧縮の部品。
+    EncoderNotForOs,
+    /// 受け渡しの口が1つもない（送る配信先がない）。
+    NoHandoff,
+    /// 受け渡しの口の番号が 0。
+    ZeroPort,
+    /// 受け渡しの口の番号が重なっている。
+    DuplicatePort,
+    /// 機器の名前に `:` がある。FFmpeg の書き方では区切りと見分けられない（文書に書き方がない）。
+    DeviceNameHasColon,
+    /// RTMP の URL に `?` か `#` があり、キーをどこに足すか決められない。
+    RtmpUrlHasQuery,
+    /// SRT の URL に `#` があり、`streamid` をどこに足すか決められない。
+    SrtUrlHasFragment,
+}
+
+fn s(v: &str) -> String {
+    v.to_owned()
+}
+
+/// どの行にも付ける頭。進み具合は標準出力に出させる（#7 で読む）。
+fn head() -> Vec<String> {
+    [
+        "-hide_banner",
+        "-nostdin",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+    ]
+    .map(s)
+    .to_vec()
+}
+
+/// キーフレームの間隔（コマ数）。コマの速さ × 秒 を四捨五入する（59.94 コマ × 2 秒 → 120）。
+pub fn gop_frames(profile: &Profile) -> u64 {
+    let v = &profile.video;
+    let num = u64::from(v.fps.num) * u64::from(v.keyframe_sec);
+    let den = u64::from(v.fps.den);
+    ((num * 2 + den) / (den * 2)).max(1)
+}
+
+/// 取り込み・圧縮の行。`handoff_ports` は送る配信先ごとの受け渡しの口（並びは送り出しの行と合わせる）。
+pub fn capture(
+    profile: &Profile,
+    os: Os,
+    encoder: VideoEncoder,
+    handoff_ports: &[u16],
+) -> Result<CommandLine, ArgsProblem> {
+    if encoder.os() != os {
+        return Err(ArgsProblem::EncoderNotForOs);
+    }
+    check_ports(handoff_ports)?;
+    let v = &profile.video;
+    let a = &profile.audio;
+    let size = format!("{}x{}", v.width, v.height);
+    let rate = v.fps.to_string();
+
+    let mut args = head();
+    match &profile.input {
+        Input::Test => {
+            args.extend(["-re", "-f", "lavfi", "-i"].map(s));
+            args.push(format!("testsrc2=size={size}:rate={rate}"));
+            args.extend(["-re", "-f", "lavfi", "-i"].map(s));
+            args.push(format!(
+                "sine=frequency={TEST_TONE_HZ}:sample_rate={}",
+                a.sample_rate
+            ));
+            args.extend(["-map", "0:v", "-map", "1:a"].map(s));
+        }
+        Input::Device { video, audio } => {
+            if video.contains(':') || audio.contains(':') {
+                return Err(ArgsProblem::DeviceNameHasColon);
+            }
+            let (format, input) = match os {
+                Os::Windows => ("dshow", format!("video={video}:audio={audio}")),
+                Os::MacOs => ("avfoundation", format!("{video}:{audio}")),
+            };
+            // 機器に現場ファイルの大きさと速さを頼む。合わない機器なら FFmpeg が始まらない（推測で縮めない）
+            args.extend([
+                s("-f"),
+                s(format),
+                s("-video_size"),
+                size,
+                s("-framerate"),
+                rate,
+            ]);
+            args.push(s("-i"));
+            args.push(input);
+            args.extend(["-map", "0:v", "-map", "0:a"].map(s));
+        }
+    }
+    args.extend([
+        s("-c:v"),
+        s(encoder.ffmpeg_name()),
+        s("-pix_fmt"),
+        s(PIX_FMT),
+        s("-b:v"),
+        format!("{}k", v.bitrate_kbps),
+        s("-g"),
+        gop_frames(profile).to_string(),
+        s("-c:a"),
+        s("aac"),
+        s("-b:a"),
+        format!("{}k", a.bitrate_kbps),
+        s("-ar"),
+        a.sample_rate.to_string(),
+        s("-ac"),
+        a.channels.to_string(),
+    ]);
+    let slaves: Vec<String> = handoff_ports
+        .iter()
+        .map(|p| {
+            format!("[f=mpegts:onfail=ignore]udp://{HANDOFF_HOST}:{p}?pkt_size={HANDOFF_PACKET}")
+        })
+        .collect();
+    args.extend([s("-f"), s("tee"), slaves.join("|")]);
+    Ok(CommandLine::new(args, Vec::new()))
+}
+
+fn check_ports(ports: &[u16]) -> Result<(), ArgsProblem> {
+    if ports.is_empty() {
+        return Err(ArgsProblem::NoHandoff);
+    }
+    if ports.contains(&0) {
+        return Err(ArgsProblem::ZeroPort);
+    }
+    for (i, p) in ports.iter().enumerate() {
+        if ports[..i].contains(p) {
+            return Err(ArgsProblem::DuplicatePort);
+        }
+    }
+    Ok(())
+}
+
+/// 送り出しの行。受け渡しの口から読み、再圧縮せずに配信先へ送る。
+pub fn forward(
+    output: &Output,
+    key: &StreamKey,
+    handoff_port: u16,
+) -> Result<CommandLine, ArgsProblem> {
+    if handoff_port == 0 {
+        return Err(ArgsProblem::ZeroPort);
+    }
+    let (format, url) = match output.protocol {
+        Protocol::Rtmp | Protocol::Rtmps => {
+            if output.url.contains(['?', '#']) {
+                return Err(ArgsProblem::RtmpUrlHasQuery);
+            }
+            // RTMP は「URL/キー」。キーはそのまま足す（キーに ? があれば、そのまま問い合わせになる）
+            (
+                "flv",
+                format!("{}/{}", output.url.trim_end_matches('/'), key.expose()),
+            )
+        }
+        Protocol::Srt => {
+            if output.url.contains('#') {
+                return Err(ArgsProblem::SrtUrlHasFragment);
+            }
+            // SRT は streamid に入れる。値はパーセントエンコードする（公式の文書に書かれた書き方）
+            let joint = if output.url.contains('?') { '&' } else { '?' };
+            (
+                "mpegts",
+                format!(
+                    "{}{joint}streamid={}",
+                    output.url,
+                    percent_encode(key.expose())
+                ),
+            )
+        }
+    };
+    let mut args = head();
+    args.extend([
+        s("-i"),
+        format!("udp://{HANDOFF_HOST}:{handoff_port}?overrun_nonfatal=1"),
+        s("-map"),
+        s("0"),
+        s("-c"),
+        s("copy"),
+        s("-f"),
+        s(format),
+        url,
+    ]);
+    Ok(CommandLine::new(args, vec![key.clone()]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::{Audio, Fps, Monitor, Role, Video};
+
+    fn profile(num: u32, den: u32, sec: u32) -> Profile {
+        Profile {
+            name: "サンプル会場A".into(),
+            role: Role::Main,
+            input: Input::Test,
+            video: Video {
+                width: 1280,
+                height: 720,
+                fps: Fps { num, den },
+                bitrate_kbps: 3000,
+                keyframe_sec: sec,
+            },
+            audio: Audio {
+                bitrate_kbps: 128,
+                sample_rate: 48000,
+                channels: 2,
+            },
+            outputs: Vec::new(),
+            monitor: Monitor {
+                silence_sec: 10,
+                freeze_sec: 10,
+                black_sec: 10,
+                audio_target_lufs: -24.0,
+                alarm_sound: true,
+            },
+        }
+    }
+
+    #[test]
+    fn gop_is_rounded() {
+        assert_eq!(gop_frames(&profile(60000, 1001, 2)), 120);
+        assert_eq!(gop_frames(&profile(30000, 1001, 2)), 60);
+        assert_eq!(gop_frames(&profile(30, 1, 1)), 30);
+        assert_eq!(gop_frames(&profile(25, 1, 2)), 50);
+        assert_eq!(gop_frames(&profile(24000, 1001, 4)), 96);
+    }
+
+    #[test]
+    fn ports_are_checked() {
+        let p = profile(30, 1, 2);
+        let enc = VideoEncoder::Nvenc;
+        assert_eq!(
+            capture(&p, Os::Windows, enc, &[]),
+            Err(ArgsProblem::NoHandoff)
+        );
+        assert_eq!(
+            capture(&p, Os::Windows, enc, &[0]),
+            Err(ArgsProblem::ZeroPort)
+        );
+        assert_eq!(
+            capture(&p, Os::Windows, enc, &[40000, 40001, 40000]),
+            Err(ArgsProblem::DuplicatePort)
+        );
+        assert_eq!(
+            capture(&p, Os::MacOs, enc, &[40000]),
+            Err(ArgsProblem::EncoderNotForOs)
+        );
+    }
+}
