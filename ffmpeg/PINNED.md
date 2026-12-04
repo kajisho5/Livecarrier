@@ -12,6 +12,7 @@ Livecarrier に同梱する FFmpeg の記録。ここに書いたものだけを
 | FFmpeg のバージョン | 8.1.4 |
 | ライセンス | LGPL 2.1 以降（`--enable-gpl`、`--enable-nonfree`、`--enable-version3` は付けていない） |
 | 組み立てた場所 | GitHub Actions の workflow「FFmpeg」（`.github/workflows/ffmpeg.yml`） |
+| 長く置く場所 | このリポジトリのリリース `ffmpeg-8.1.4`（https://github.com/kajisho5/Livecarrier/releases/tag/ffmpeg-8.1.4 ）。workflow「FFmpeg release」（`.github/workflows/ffmpeg-release.yml`）が、固定した実行の成果物を写して作る。実行ファイル、ソース、組み立ての設定、ライセンスの文を置く。中身は差し替えない（#52） |
 | 固定した実行 | 実行番号 47262321195（https://github.com/kajisho5/Livecarrier/actions/runs/47262321195 ） |
 | そのときのコミット | `7f940bf65402ad88050ea23ecd5a745b2ba7a0ca` |
 
@@ -154,7 +155,7 @@ libsrt は、合言葉つきの SRT（暗号化）のために暗号の部品を
 
 ## 分かっていること・まだ決めていないこと
 
-- 成果物の保存は 90 日まで（GitHub Actions の上限）。アプリの組み立て（`.github/workflows/build.yml`）は、main での実行 47269242248 の成果物から取り、指紋をこの表と照らしてから同梱する（#8）。この成果物は 2027-03-04 13:48（日本時間）に消える。長く置く場所はイシュー #52 で決める
+- 成果物の保存は 90 日まで（GitHub Actions の上限）。アプリの組み立て（`.github/workflows/build.yml`）は、main での実行 47269242248 の成果物から取り、指紋をこの表と照らしてから同梱する（#8）。この成果物は 2027-03-04 13:48（日本時間）に消える
 - macOS の実行ファイルに署名を付け直すと、SHA-256 は変わる。配るときの署名（kajisho5/runway）のあとで、そのため、起動時の照合には署名を除いた中身の値を使う（上の「署名を除いた中身の指紋」、イシュー #53）。Mac のアプリを組み立てるとき、Tauri も署名を付け直している（PR #51 で確認）
 - macOS の TLS（securetransport）は、Apple が「非推奨」としている機能を使っている。組み立てのときに警告が出る。macOS 15 の環境では組み立てられ、一覧にも出ている
 - 配るときに必要なもの（FFmpeg のソース、この設定の文書、ライセンスの表示）のうち、ソースは成果物 `ffmpeg-source`、設定は成果物の `configure-line.txt`、ライセンスの文は成果物の `licenses/` にある。配布物への入れ方はイシュー #20
