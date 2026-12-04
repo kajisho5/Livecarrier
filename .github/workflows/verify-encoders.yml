@@ -1,0 +1,119 @@
+# 映像の圧縮の部品を、設計書 5.3 の順に実際に動かして確かめる（イシュー #3）。
+# 使う FFmpeg は、workflow「FFmpeg」が組み立てた成果物。指紋が ffmpeg/PINNED.md と違えば止まる。
+# 結果は成果物 encoders-* に残し、docs/verification/ に書き写す。
+name: Verify encoders
+
+on:
+  pull_request:
+    paths:
+      - "scripts/verify/encoders.py"
+      - ".github/workflows/verify-encoders.yml"
+  workflow_dispatch:
+    inputs:
+      ffmpeg_run_id:
+        description: 同梱の FFmpeg を取る、workflow「FFmpeg」の実行番号
+        required: true
+        default: "47269242248"
+      soak_seconds:
+        description: h264_mf を続けて圧縮する秒数
+        required: true
+        default: "1800"
+
+permissions:
+  contents: read
+  actions: read # 別の実行の成果物（同梱の FFmpeg）を取るため
+
+concurrency:
+  group: verify-encoders-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # main で PR #24 を取り込んだあとの実行。指紋は ffmpeg/PINNED.md と一致を確認済み
+  FFMPEG_RUN_ID: ${{ inputs.ffmpeg_run_id || '47269242248' }}
+  SOAK_SECONDS: ${{ inputs.soak_seconds || '1800' }}
+
+jobs:
+  probe:
+    name: Try each encoder on ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x86_64
+            os: windows-2025
+            exe: ffmpeg.exe
+            py: python
+          - target: macos-arm64
+            os: macos-15
+            exe: ffmpeg
+            py: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: build/ffmpeg
+          run-id: ${{ env.FFMPEG_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Make it runnable (artifacts drop the executable bit)
+        run: chmod +x "build/ffmpeg/${{ matrix.exe }}"
+
+      - name: Try each encoder in the order of the design (5.3)
+        run: |
+          ${{ matrix.py }} --version
+          ${{ matrix.py }} scripts/verify/encoders.py probe \
+            --target ${{ matrix.target }} \
+            --ffmpeg "build/ffmpeg/${{ matrix.exe }}" \
+            --pinned ffmpeg/PINNED.md \
+            --out build/encoders
+          cat build/encoders/summary.md >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: encoders-${{ matrix.target }}
+          path: build/encoders
+          if-no-files-found: error
+          retention-days: 90
+
+  soak:
+    name: Keep encoding with h264_mf on windows-x86_64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-windows-x86_64
+          path: build/ffmpeg
+          run-id: ${{ env.FFMPEG_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Keep encoding in real time and watch that it does not stop
+        run: |
+          python --version
+          python scripts/verify/encoders.py soak \
+            --target windows-x86_64 --encoder h264_mf --seconds "$SOAK_SECONDS" \
+            --ffmpeg build/ffmpeg/ffmpeg.exe \
+            --pinned ffmpeg/PINNED.md \
+            --out build/soak
+          cat build/soak/summary.md >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: encoders-soak-h264_mf
+          path: build/soak
+          if-no-files-found: error
+          retention-days: 90
