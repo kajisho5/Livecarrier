@@ -6,8 +6,10 @@
 //! - 判断はすべて中核（`livecarrier-core`）を呼ぶ
 //! - 窓なしで操作する手段（コマンドなど）は持たない。頼みは窓からの同じ PC の中の通信だけで受ける
 //! - 配信キーは送出役が読む（[`keys`]）。窓とのあいだでは渡さない
+//! - 機器の一覧（[`devices`]）は窓が使う。送出役の処理の中では動かさない（#9）
 
 pub mod client;
+pub mod devices;
 pub mod paths;
 pub mod transport;
 
