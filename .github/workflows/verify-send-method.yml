@@ -1,0 +1,96 @@
+# 送出の方式X・方式Yを、同じPCの中の受け口で実際に動かして比べる（イシュー #2）。
+# 使う FFmpeg は、workflow「FFmpeg」が組み立てた成果物。指紋が ffmpeg/PINNED.md と違えば止まる。
+# 結果は成果物 send-method-* に残し、docs/verification/ に書き写す。
+#
+# pull_request ではなく push で動かす。pull_request の paths は PR 全体の差分で判定するため、
+# 記録の文書だけを足した push でも動き直し、走っている30分の連続が止まってしまう（PR #32 で起きた）。
+name: Verify send method
+
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - "scripts/verify/send_method.py"
+      - "scripts/verify/encoders.py"
+      - ".github/workflows/verify-send-method.yml"
+  workflow_dispatch:
+    inputs:
+      ffmpeg_run_id:
+        description: 同梱の FFmpeg を取る、workflow「FFmpeg」の実行番号
+        required: true
+        default: "47269242248"
+      soak_seconds:
+        description: 何も起こさずに流し続ける秒数
+        required: true
+        default: "1800"
+
+permissions:
+  contents: read
+  actions: read # 別の実行の成果物（同梱の FFmpeg）を取るため
+
+concurrency:
+  group: verify-send-method-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # main で PR #24 を取り込んだあとの実行。指紋は ffmpeg/PINNED.md と一致を確認済み
+  FFMPEG_RUN_ID: ${{ inputs.ffmpeg_run_id || '47269242248' }}
+  SOAK_SECONDS: ${{ inputs.soak_seconds || '1800' }}
+
+jobs:
+  verify:
+    name: Method ${{ matrix.method }} ${{ matrix.kind }} on ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows-x86_64, macos-arm64]
+        method: [X, Y]
+        kind: [events, soak]
+        include:
+          - target: windows-x86_64
+            os: windows-2025
+            exe: ffmpeg.exe
+            py: python
+          - target: macos-arm64
+            os: macos-15
+            exe: ffmpeg
+            py: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: build/ffmpeg
+          run-id: ${{ env.FFMPEG_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Make it runnable (artifacts drop the executable bit)
+        run: chmod +x "build/ffmpeg/${{ matrix.exe }}"
+
+      - name: Run
+        run: |
+          ${{ matrix.py }} --version
+          extra=()
+          if [ "${{ matrix.kind }}" = soak ]; then extra=(--seconds "$SOAK_SECONDS"); fi
+          ${{ matrix.py }} scripts/verify/send_method.py ${{ matrix.kind }} \
+            --method ${{ matrix.method }} \
+            --target ${{ matrix.target }} \
+            --ffmpeg "build/ffmpeg/${{ matrix.exe }}" \
+            --pinned ffmpeg/PINNED.md \
+            --out build/send-method \
+            "${extra[@]}"
+          cat build/send-method/summary.md >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: send-method-${{ matrix.method }}-${{ matrix.kind }}-${{ matrix.target }}
+          path: build/send-method
+          if-no-files-found: error
+          retention-days: 90
