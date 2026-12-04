@@ -18,7 +18,7 @@ permissions:
 
 env:
   # 同梱する FFmpeg を取る、workflow「FFmpeg」の実行（main で PR #24 を取り込んだあと）。
-  # 指紋は ffmpeg/PINNED.md と一致を確認済み。成果物は 2027-03-04 13:48（日本時間）に消える
+  # 指紋は ffmpeg/PINNED.md と一致を確認済み。成果物は 2027-03-04 13:48（日本時間）に消える。長く置く場所は #52
   FFMPEG_RUN_ID: "47269242248"
 
 concurrency:

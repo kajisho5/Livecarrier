@@ -6,6 +6,7 @@
 
 順に次のことを起こして確かめる。
   1. 窓の代わりを起動し、送出を始める。受け口に届き、状態が「送っている」になる
+     受け口を止めると「つなぎ直し中」になり、戻すと送出が戻る
   2. 窓の代わりを強制終了する。そのあいだも送出役は動き続け、受け口への到着が途切れない
   3. 窓の代わりを起動し直す。同じ送出役につながり、いまの状態を受け取る（送出役を起動し直さない）
   4. 送出役を強制終了する。その送出役が動かしていた FFmpeg が残らない。窓の代わりが送出役を立ち上げ直し、
@@ -153,12 +154,16 @@ class Receiver:
         self.lock = threading.Lock()
         self.stopping = False
         self.starts = 0
+        self.down = False  # わざと止めている
         self.proc: subprocess.Popen | None = None
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
     def _run(self) -> None:
         while not self.stopping:
+            if self.down:
+                time.sleep(0.2)
+                continue
             self.starts += 1
             log = (self.out / f"receiver-{self.starts}.log").open("wb")
             cmd = [str(self.ffmpeg), "-hide_banner", "-nostdin", "-i",
@@ -173,6 +178,14 @@ class Receiver:
             self.proc.wait()
             log.close()
             time.sleep(0.2)
+
+    def take_down(self) -> None:
+        self.down = True
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+
+    def bring_up(self) -> None:
+        self.down = False
 
     def stop(self) -> None:
         self.stopping = True
@@ -228,6 +241,7 @@ class Standin:
 
 
 SENDING = re.compile(r"status active=true capture=Running .*\bmain=sending\b")
+RETRYING = re.compile(r"status active=true .*\bmain=(reconnecting|connecting)\b")
 CONNECTED = re.compile(r"Connected \{ pid: (\d+) \}")
 SPAWNED = re.compile(r"Spawned \{ pid: (\d+) \}")
 GAP = re.compile(r"gap since=([\d.]+) seconds=([\d.]+)")
@@ -290,6 +304,20 @@ class Run:
         pid = self.last_pid(w, CONNECTED)
         self.step("1 started and the destination receives", bool(sending and arriving and pid),
                   sender_pid=pid, seconds=round(self.now() - t, 1))
+
+        # 1b. 受け口を止めると、つなぎ直し中になる。戻すと送出が戻る
+        t = self.now()
+        self.receiver.take_down()
+        retrying = self.wait_for(lambda: any(RETRYING.search(x) for x in w.since(t)), 30)
+        time.sleep(max(0.0, 5 - (self.now() - t)))
+        self.step("1b the destination stops and the sender shows it is reconnecting", bool(retrying),
+                  seconds=round(self.now() - t, 1))
+        t = self.now()
+        self.receiver.bring_up()
+        sending = self.wait_for(lambda: any(SENDING.search(x) for x in w.since(t)), 60)
+        arriving = self.wait_for(lambda: self.receiver.count_since(t) > 0, 30)
+        self.step("1c the destination comes back and sending resumes", bool(sending and arriving),
+                  seconds=round(self.now() - t, 1))
 
         # 2. 窓の代わりを強制終了しても、送出は止まらない
         time.sleep(3)
@@ -393,6 +421,8 @@ def main() -> int:
     p.add_argument("--target", required=True, choices=sorted(ENCODER))
     p.add_argument("--out", required=True)
     a = p.parse_args()
+    # Windows の標準出力は日本語を書けない文字コードのことがある。記録をそのまま出すため UTF-8 にする
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     r = Run(a)
     error = None
     try:

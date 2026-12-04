@@ -34,6 +34,9 @@ pub const IDLE_EXIT: Duration = Duration::from_secs(10);
 /// 時間を進める間隔。
 const TICK: Duration = Duration::from_millis(250);
 
+/// 終わる前に、窓への答えを書き終えるのを待つ長さ。
+const ANSWER_FLUSH: Duration = Duration::from_secs(1);
+
 fn log(message: impl std::fmt::Display) {
     eprintln!("livecarrier-sender: {message}");
 }
@@ -100,11 +103,16 @@ pub fn run() -> ExitCode {
     let mut engine = Engine::new(ffmpeg, runtime_dir, keys::source(), tx);
     let mut clients = 0usize;
     let mut alone_since = Some(Instant::now());
+    // 答えたが、まだ窓へ書き終えていない数
+    let mut unwritten = 0usize;
     loop {
         match rx.recv_timeout(TICK) {
             Ok(Event::Request { request, reply }) => {
-                let _ = reply.send(engine.handle(request));
+                if reply.send(engine.handle(request)).is_ok() {
+                    unwritten += 1;
+                }
             }
+            Ok(Event::Answered) => unwritten = unwritten.saturating_sub(1),
             Ok(Event::Progress { unit, gen, block }) => engine.progress(unit, gen, block),
             Ok(Event::ClientConnected) => {
                 clients += 1;
@@ -122,6 +130,16 @@ pub fn run() -> ExitCode {
         engine.tick();
         if engine.done() {
             log("quitting as the window asked");
+            // 「終わる」という答えを窓へ書き終えてから終わる
+            let deadline = Instant::now() + ANSWER_FLUSH;
+            while unwritten > 0 {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(left) {
+                    Ok(Event::Answered) => unwritten -= 1,
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
             break;
         }
         if !engine.busy() && alone_since.is_some_and(|t| t.elapsed() >= IDLE_EXIT) {
@@ -136,20 +154,19 @@ pub fn run() -> ExitCode {
 fn serve(mut conn: Conn, events: mpsc::Sender<Event>) {
     let _ = events.send(Event::ClientConnected);
     while let Ok(Some(line)) = conn.read_line() {
-        let response = match decode::<Request>(&line) {
-            Some(request) => {
-                let (reply, answer) = mpsc::channel();
-                if events.send(Event::Request { request, reply }).is_err() {
-                    break;
-                }
-                match answer.recv() {
-                    Ok(r) => r,
-                    Err(_) => break,
-                }
+        let Some(request) = decode::<Request>(&line) else {
+            if conn.write_line(&encode(&Response::BadRequest {})).is_err() {
+                break;
             }
-            None => Response::BadRequest {},
+            continue;
         };
-        if conn.write_line(&encode(&response)).is_err() {
+        let (reply, answer) = mpsc::channel();
+        if events.send(Event::Request { request, reply }).is_err() {
+            break;
+        }
+        let Ok(response) = answer.recv() else { break };
+        let written = conn.write_line(&encode(&response));
+        if events.send(Event::Answered).is_err() || written.is_err() {
             break;
         }
     }
