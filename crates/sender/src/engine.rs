@@ -6,23 +6,22 @@
 use crate::child::{self, Proc};
 use crate::hash::check_pinned;
 use crate::keys::KeySource;
-use livecarrier_core::args::{Os, VideoEncoder};
+use livecarrier_core::args::{capture, forward, Os, VideoEncoder};
 use livecarrier_core::ipc::{
     CaptureView, DestinationView, Refusal, Request, Response, Session, Status, PROTOCOL,
 };
 use livecarrier_core::pinned;
-use livecarrier_core::plan::{enabled_outputs, plan, PlanProblem};
-use livecarrier_core::profile;
+use livecarrier_core::plan::enabled_outputs;
+use livecarrier_core::profile::{self, Output};
 use livecarrier_core::progress::{classify_exit, Block};
 use livecarrier_core::redact::{redact, CommandLine, StreamKey};
 use livecarrier_core::state::{Action, Capture, Destination};
 use livecarrier_core::VERSION;
-use std::collections::HashMap;
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// 送出役のなかの出来事。
 pub enum Event {
@@ -44,21 +43,29 @@ pub enum Event {
 /// 1つの処理（取り込み・圧縮、または配信先1つの送り出し）。
 struct Unit<S> {
     state: S,
-    line: CommandLine,
     proc: Option<Proc>,
     /// 何回目に起動した処理か。前の処理の進み具合を取り違えないため。
     gen: u64,
 }
 
+/// 現場ファイルで「使う」になっている配信先1つ。始めていなくても持つ（画面に「始めていない」と出すため）。
 struct DestUnit {
     id: String,
     label: String,
+    output: Output,
+    /// 受け渡しの口。取り込み・圧縮の行は、始めていない配信先の口にも送る。
+    port: u16,
+    /// 送り出しの行。配信先を始めるたびに、そのときのキーで作り直す。
+    line: Option<CommandLine>,
     unit: Unit<Destination>,
 }
 
 struct Running {
     session: Session,
-    /// 伏せ字に使うキー。
+    /// 始めた時刻。
+    began: Duration,
+    capture_line: CommandLine,
+    /// 伏せ字に使うキー（このあいだに読んだもの）。
     keys: Vec<StreamKey>,
     capture: Unit<Capture>,
     dests: Vec<DestUnit>,
@@ -68,6 +75,7 @@ struct Running {
 
 pub struct Engine {
     started: Instant,
+    started_wall: SystemTime,
     ffmpeg: PathBuf,
     runtime_dir: PathBuf,
     keys: Arc<dyn KeySource>,
@@ -90,6 +98,7 @@ impl Engine {
     ) -> Self {
         Self {
             started: Instant::now(),
+            started_wall: SystemTime::now(),
             ffmpeg,
             runtime_dir,
             keys,
@@ -120,12 +129,27 @@ impl Engine {
                 version: VERSION.to_owned(),
                 pid: std::process::id(),
             },
-            Request::Start { profile, encoder } => match self.start(profile, encoder) {
+            Request::Start {
+                profile,
+                encoder,
+                outputs,
+            } => match self.start(profile, encoder, outputs) {
                 Ok(()) => Response::Started {},
                 Err(reason) => {
                     log(format_args!("did not start: {reason:?}"));
                     Response::Refused { reason }
                 }
+            },
+            Request::StartOutput { output_id } => match self.start_output(&output_id) {
+                Ok(()) => Response::Started {},
+                Err(reason) => {
+                    log(format_args!("did not start {output_id}: {reason:?}"));
+                    Response::Refused { reason }
+                }
+            },
+            Request::StopOutput { output_id } => match self.stop_output(&output_id) {
+                Ok(()) => Response::Stopping {},
+                Err(reason) => Response::Refused { reason },
             },
             Request::Stop {} => {
                 self.stop();
@@ -147,7 +171,12 @@ impl Engine {
         }
     }
 
-    fn start(&mut self, profile_text: String, encoder_name: String) -> Result<(), Refusal> {
+    fn start(
+        &mut self,
+        profile_text: String,
+        encoder_name: String,
+        wanted: Vec<String>,
+    ) -> Result<(), Refusal> {
         if self.running.is_some() {
             return Err(Refusal::AlreadySending);
         }
@@ -160,84 +189,177 @@ impl Engine {
         let profile = profile::read(&profile_text).map_err(|problems| Refusal::BadProfile {
             problems: problems.len(),
         })?;
-        self.check_ffmpeg()?;
-        let count = enabled_outputs(&profile).len();
-        if count == 0 {
+        let outputs = enabled_outputs(&profile);
+        if outputs.is_empty() {
             return Err(Refusal::NoOutputs);
         }
-        let ports = free_ports(count).ok_or(Refusal::NoHandoffPort)?;
-        // キーは始めるときに1回だけ読む。送出の最中に保存し直したキーは、次に始めるときから使う
-        let mut found: HashMap<String, StreamKey> = HashMap::new();
-        for o in enabled_outputs(&profile) {
-            match self.keys.read(&profile.name, &o.key_ref) {
-                Ok(Some(k)) => {
-                    found.insert(o.key_ref.clone(), k);
-                }
-                Ok(None) => {}
-                Err(problem) => {
-                    return Err(Refusal::KeyUnavailable {
-                        output_id: o.id.clone(),
-                        problem,
-                    })
-                }
-            }
+        if let Some(unknown) = wanted
+            .iter()
+            .find(|id| !outputs.iter().any(|o| &o.id == *id))
+        {
+            return Err(Refusal::UnknownOutput {
+                output_id: unknown.clone(),
+            });
         }
-        let plan = plan(&profile, os, encoder, &ports, |o| {
-            found.get(&o.key_ref).cloned()
-        })
-        .map_err(|p| match p {
-            PlanProblem::NoOutputs => Refusal::NoOutputs,
-            PlanProblem::PortCount => Refusal::NoHandoffPort,
-            PlanProblem::KeyMissing { output_id } => Refusal::KeyMissing { output_id },
-            PlanProblem::Forward { output_id, .. } => Refusal::BadOutput { output_id },
-            PlanProblem::Capture(_) => Refusal::BadCapture,
-        })?;
-        let keys: Vec<StreamKey> = found.into_values().collect();
+        self.check_ffmpeg()?;
+        let ports = free_ports(outputs.len()).ok_or(Refusal::NoHandoffPort)?;
+        let capture_line =
+            capture(&profile, os, encoder, &ports).map_err(|_| Refusal::BadCapture)?;
+        let mut dests: Vec<DestUnit> = outputs
+            .iter()
+            .zip(&ports)
+            .map(|(o, &port)| DestUnit {
+                id: o.id.clone(),
+                label: o.label.clone(),
+                output: (*o).clone(),
+                port,
+                line: None,
+                unit: Unit {
+                    state: Destination::new(),
+                    proc: None,
+                    gen: 0,
+                },
+            })
+            .collect();
+        // 始める配信先の行を、何も起動しないうちに全部作る（キーが1つでも読めなければ始めない）
+        let mut keys = Vec::new();
+        for d in dests.iter_mut().filter(|d| wanted.contains(&d.id)) {
+            let (line, key) = self.forward_line(&profile.name, d)?;
+            d.line = Some(line);
+            keys.push(key);
+        }
         let now = self.now();
         let mut running = Running {
             session: Session {
                 profile_name: profile.name.clone(),
                 profile: profile_text,
                 encoder: encoder_name,
+                outputs: Vec::new(),
             },
+            began: now,
+            capture_line,
             keys,
             capture: Unit {
                 state: Capture::new(),
-                line: plan.capture,
                 proc: None,
                 gen: 0,
             },
-            dests: plan
-                .forwards
-                .into_iter()
-                .map(|f| DestUnit {
-                    id: f.output_id,
-                    label: f.label,
-                    unit: Unit {
-                        state: Destination::new(),
-                        line: f.line,
-                        proc: None,
-                        gen: 0,
-                    },
-                })
-                .collect(),
+            dests,
             stopping: false,
         };
         log(format_args!(
-            "starting {} with {} destination(s)",
+            "starting {} with {} of {} destination(s)",
             running.session.profile_name,
+            wanted.len(),
             running.dests.len()
         ));
         // 送り出しを先に起動して、受け渡しの口で待たせる
         for i in 0..running.dests.len() {
-            if running.dests[i].unit.state.start(now) == Some(Action::Spawn) {
-                self.spawn_dest(&mut running, i, now);
+            if running.dests[i].line.is_some() {
+                running.session.outputs.push(running.dests[i].id.clone());
+                if running.dests[i].unit.state.start(now) == Some(Action::Spawn) {
+                    self.spawn_dest(&mut running, i, now);
+                }
             }
         }
         if running.capture.state.start(now) == Some(Action::Spawn) {
             self.spawn_capture(&mut running, now);
         }
         self.running = Some(running);
+        Ok(())
+    }
+
+    /// 配信先1つの送り出しの行を、いまのキーで作る。キーは送出を始めるときと、配信先を始めるときにだけ読む。
+    fn forward_line(
+        &self,
+        profile_name: &str,
+        d: &DestUnit,
+    ) -> Result<(CommandLine, StreamKey), Refusal> {
+        let key = match self.keys.read(profile_name, &d.output.key_ref) {
+            Ok(Some(k)) => k,
+            Ok(None) => {
+                return Err(Refusal::KeyMissing {
+                    output_id: d.id.clone(),
+                })
+            }
+            Err(problem) => {
+                return Err(Refusal::KeyUnavailable {
+                    output_id: d.id.clone(),
+                    problem,
+                })
+            }
+        };
+        let line = forward(&d.output, &key, d.port).map_err(|_| Refusal::BadOutput {
+            output_id: d.id.clone(),
+        })?;
+        Ok((line, key))
+    }
+
+    /// 送出の最中に、配信先を1つ始める。もう始めていれば何もしない。
+    fn start_output(&mut self, output_id: &str) -> Result<(), Refusal> {
+        let now = self.now();
+        let mut running = match self.running.take() {
+            Some(r) if !r.stopping => r,
+            other => {
+                self.running = other;
+                return Err(Refusal::NotSending);
+            }
+        };
+        let result = self.start_output_in(&mut running, output_id, now);
+        self.running = Some(running);
+        result
+    }
+
+    fn start_output_in(
+        &self,
+        running: &mut Running,
+        output_id: &str,
+        now: Duration,
+    ) -> Result<(), Refusal> {
+        let i = running
+            .dests
+            .iter()
+            .position(|d| d.id == output_id)
+            .ok_or_else(|| Refusal::UnknownOutput {
+                output_id: output_id.to_owned(),
+            })?;
+        if running.session.outputs.iter().any(|o| o == output_id) {
+            return Ok(());
+        }
+        let (line, key) = self.forward_line(&running.session.profile_name, &running.dests[i])?;
+        running.dests[i].line = Some(line);
+        if !running.keys.contains(&key) {
+            running.keys.push(key);
+        }
+        running.session.outputs.push(output_id.to_owned());
+        log(format_args!("starting {output_id}"));
+        if running.dests[i].unit.state.start(now) == Some(Action::Spawn) {
+            self.spawn_dest(running, i, now);
+        }
+        Ok(())
+    }
+
+    /// 送出の最中に、配信先を1つ止める。取り込み・圧縮とほかの配信先は止めない。
+    fn stop_output(&mut self, output_id: &str) -> Result<(), Refusal> {
+        let now = self.now();
+        let running = match self.running.as_mut() {
+            Some(r) if !r.stopping => r,
+            _ => return Err(Refusal::NotSending),
+        };
+        let d = running
+            .dests
+            .iter_mut()
+            .find(|d| d.id == output_id)
+            .ok_or_else(|| Refusal::UnknownOutput {
+                output_id: output_id.to_owned(),
+            })?;
+        running.session.outputs.retain(|o| o != output_id);
+        log(format_args!("stopping {output_id}"));
+        if d.unit.state.stop(now) == Some(Action::Kill) {
+            if let Some(p) = d.unit.proc.as_mut() {
+                p.stop();
+            }
+        }
         Ok(())
     }
 
@@ -252,23 +374,23 @@ impl Engine {
         let d = &mut running.dests[i];
         d.unit.gen += 1;
         let gen = d.unit.gen;
+        let Some(line) = d.line.as_ref() else {
+            // 行を作ってから始めるので、ここには来ない。来たら起動できなかったことにする
+            d.unit.state.spawn_failed(now);
+            return;
+        };
         log(format_args!(
             "starting the forwarder for {}: {}",
             d.id,
-            d.unit.line.redacted()
+            line.redacted()
         ));
-        match child::spawn(
-            &self.ffmpeg,
-            &d.unit.line,
-            &self.runtime_dir,
-            move |block| {
-                let _ = events.send(Event::Progress {
-                    unit: i,
-                    gen,
-                    block,
-                });
-            },
-        ) {
+        match child::spawn(&self.ffmpeg, line, &self.runtime_dir, move |block| {
+            let _ = events.send(Event::Progress {
+                unit: i,
+                gen,
+                block,
+            });
+        }) {
             Ok(p) => d.unit.proc = Some(p),
             Err(e) => {
                 log(format_args!(
@@ -283,8 +405,16 @@ impl Engine {
     fn spawn_capture(&self, running: &mut Running, now: Duration) {
         let c = &mut running.capture;
         c.gen += 1;
-        log(format_args!("starting the capture: {}", c.line.redacted()));
-        match child::spawn(&self.ffmpeg, &c.line, &self.runtime_dir, |_| {}) {
+        log(format_args!(
+            "starting the capture: {}",
+            running.capture_line.redacted()
+        ));
+        match child::spawn(
+            &self.ffmpeg,
+            &running.capture_line,
+            &self.runtime_dir,
+            |_| {},
+        ) {
             Ok(p) => c.proc = Some(p),
             Err(e) => {
                 log(format_args!("could not start the capture: {e}"));
@@ -395,26 +525,48 @@ impl Engine {
     }
 
     pub fn status(&self) -> Status {
+        let now = self.now();
         match &self.running {
             None => Status {
                 session: None,
+                on_air_sec: None,
                 capture: CaptureView::Stopped,
                 destinations: Vec::new(),
             },
             Some(r) => Status {
                 session: (!r.stopping).then(|| r.session.clone()),
+                on_air_sec: (!r.stopping).then(|| now.saturating_sub(r.began).as_secs()),
                 capture: r.capture.state.state().into(),
                 destinations: r
                     .dests
                     .iter()
-                    .map(|d| DestinationView {
-                        id: d.id.clone(),
-                        label: d.label.clone(),
-                        state: d.unit.state.state().into(),
+                    .map(|d| {
+                        let s = &d.unit.state;
+                        DestinationView {
+                            id: d.id.clone(),
+                            label: d.label.clone(),
+                            state: s.state().into(),
+                            kbps: s.kbps(now),
+                            rate_history: s.rate_history(),
+                            dropped_at_ms: s.dropped_at().map(|t| self.wall_ms(t)),
+                            // 処理が終わって、立ち上げ直すのを待っているときだけ
+                            next_try_sec: s
+                                .respawn_at()
+                                .filter(|_| d.unit.proc.is_none())
+                                .map(|at| at.saturating_sub(now).as_secs_f64().ceil() as u64),
+                        }
                     })
                     .collect(),
             },
         }
+    }
+
+    /// 送出役の中の時刻を、1970 年からのミリ秒にする。
+    fn wall_ms(&self, t: Duration) -> u64 {
+        (self.started_wall + t)
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
     }
 }
 

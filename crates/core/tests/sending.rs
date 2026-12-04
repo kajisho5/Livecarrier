@@ -178,6 +178,13 @@ fn requests_and_responses_round_trip() {
         Request::Start {
             profile: SAMPLE.into(),
             encoder: "h264_mf".into(),
+            outputs: vec!["main".into(), "backup".into()],
+        },
+        Request::StartOutput {
+            output_id: "backup".into(),
+        },
+        Request::StopOutput {
+            output_id: "backup".into(),
         },
         Request::Stop {},
         Request::Status {},
@@ -211,13 +218,30 @@ fn requests_and_responses_round_trip() {
                 profile_name: "サンプル会場A".into(),
                 profile: SAMPLE.into(),
                 encoder: "h264_videotoolbox".into(),
+                outputs: vec!["main".into()],
             }),
+            on_air_sec: Some(4368),
             capture: CaptureView::Running,
-            destinations: vec![DestinationView {
-                id: "main".into(),
-                label: "Example Live メイン".into(),
-                state: StateView::Sending,
-            }],
+            destinations: vec![
+                DestinationView {
+                    id: "main".into(),
+                    label: "Example Live メイン".into(),
+                    state: StateView::Sending,
+                    kbps: Some(6012),
+                    rate_history: vec![6010, 6012],
+                    dropped_at_ms: None,
+                    next_try_sec: None,
+                },
+                DestinationView {
+                    id: "backup".into(),
+                    label: "Example Live バックアップ".into(),
+                    state: StateView::Reconnecting,
+                    kbps: Some(0),
+                    rate_history: vec![6008, 0],
+                    dropped_at_ms: Some(1_796_400_060_000),
+                    next_try_sec: Some(4),
+                },
+            ],
         },
     };
     assert_eq!(decode::<Response>(&encode(&status)), Some(status));
@@ -283,6 +307,7 @@ fn unknown_or_broken_requests_are_not_read() {
 fn status(sending: bool, session: Option<&Session>) -> Status {
     Status {
         session: session.cloned(),
+        on_air_sec: session.map(|_| 10),
         capture: CaptureView::Running,
         destinations: vec![DestinationView {
             id: "main".into(),
@@ -292,6 +317,10 @@ fn status(sending: bool, session: Option<&Session>) -> Status {
             } else {
                 StateView::Connecting
             },
+            kbps: sending.then_some(6000),
+            rate_history: Vec::new(),
+            dropped_at_ms: None,
+            next_try_sec: None,
         }],
     }
 }
@@ -301,6 +330,7 @@ fn session() -> Session {
         profile_name: "サンプル会場A".into(),
         profile: SAMPLE.into(),
         encoder: "h264_mf".into(),
+        outputs: vec!["main".into()],
     }
 }
 
@@ -363,4 +393,18 @@ fn losing_a_sender_that_was_not_sending_is_not_a_gap() {
     link.lost(sec(2));
     link.status(&status(false, None), sec(3));
     assert_eq!(link.status(&status(true, Some(&s)), sec(9)), []);
+}
+
+#[test]
+fn outputs_started_or_stopped_while_sending_are_resent() {
+    let mut link = Link::new();
+    link.user_started(session());
+    link.user_started_output("backup");
+    link.user_started_output("backup");
+    link.user_stopped_output("main");
+    let resent = link.status(&status(false, None), sec(1));
+    match resent.as_slice() {
+        [LinkAction::Resend(s)] => assert_eq!(s.outputs, vec!["backup".to_owned()]),
+        other => panic!("{other:?}"),
+    }
 }

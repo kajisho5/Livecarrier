@@ -12,7 +12,7 @@ use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -24,8 +24,17 @@ pub enum Request {
     /// つないだら最初に送る。
     Hello { protocol: u32, version: String },
     /// 送出を始める。`profile` は現場ファイルの中身、`encoder` は FFmpeg での圧縮の部品の名前。
-    Start { profile: String, encoder: String },
-    /// 送出を止める。
+    /// `outputs` は始める配信先の `id`（「使う」になっているもの）。空なら取り込み・圧縮だけを始める。
+    Start {
+        profile: String,
+        encoder: String,
+        outputs: Vec<String>,
+    },
+    /// 送出の最中に、配信先を1つ始める（#11）。
+    StartOutput { output_id: String },
+    /// 送出の最中に、配信先を1つ止める。取り込み・圧縮とほかの配信先は止めない（#11）。
+    StopOutput { output_id: String },
+    /// 送出を止める（取り込み・圧縮と、すべての配信先）。
     Stop {},
     /// いまの状態を知らせてほしい。
     Status {},
@@ -104,6 +113,10 @@ pub enum KeyProblem {
 pub enum Refusal {
     /// もう送っている。
     AlreadySending,
+    /// 送出を始めていない（配信先ごとの開始・停止は、送出の最中だけ）。
+    NotSending,
+    /// 現場ファイルで「使う」になっている配信先に、この `id` がない。
+    UnknownOutput { output_id: String },
     /// 現場ファイルに問題がある（問題の数）。
     BadProfile { problems: usize },
     /// 知らない圧縮の部品。
@@ -142,6 +155,8 @@ pub struct Status {
     /// 送出の最中なら、その中身（始めてから、止めると言われるまで）。
     /// 窓を開き直したときや、送出役を立ち上げ直したときに、窓はこれで送り直す。
     pub session: Option<Session>,
+    /// 送出を始めてからの秒数（送出の最中だけ）。
+    pub on_air_sec: Option<u64>,
     pub capture: CaptureView,
     pub destinations: Vec<DestinationView>,
 }
@@ -155,6 +170,8 @@ pub struct Session {
     pub profile: String,
     /// FFmpeg での圧縮の部品の名前。
     pub encoder: String,
+    /// 送っていたい配信先の `id`（利用者が始めて、まだ止めていないもの）。
+    pub outputs: Vec<String>,
 }
 
 impl Status {
@@ -173,6 +190,14 @@ pub struct DestinationView {
     pub id: String,
     pub label: String,
     pub state: StateView,
+    /// 実測の速度（kbps）。始めていない、または起動した直後で測れなければ `None`。
+    pub kbps: Option<u32>,
+    /// 1 秒ごとの実測の速度（kbps）。古い順、最大 60 個。
+    pub rate_history: Vec<u32>,
+    /// 切れた時刻（1970 年からのミリ秒）。「送出中」から外れて、まだ戻っていないときだけ。
+    pub dropped_at_ms: Option<u64>,
+    /// 次に試すまでの秒数（切り上げ）。待っているときだけ。
+    pub next_try_sec: Option<u64>,
 }
 
 /// 設計書 7.3 の状態。

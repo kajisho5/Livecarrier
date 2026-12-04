@@ -269,3 +269,45 @@ fn restarted_process_counts_size_from_zero() {
     d.progress(&size(Some(1316)), sec(5));
     assert_eq!(d.state(), State::Sending);
 }
+
+#[test]
+fn rate_and_drop_time_follow_what_was_sent() {
+    let mut d = Destination::new();
+    assert_eq!(d.kbps(sec(0)), None, "not wanted: no rate");
+    assert_eq!(d.start(sec(0)), Some(Action::Spawn));
+    // 0.5 秒ごとに 375,000 バイト = 6,000 kbps
+    let total = send(&mut d, sec(0), sec(10), 0, 375_000);
+    assert_eq!(d.state(), State::Sending);
+    assert_eq!(d.kbps(sec(10)), Some(6000));
+    assert!(d.rate_history().iter().all(|&v| v == 6000));
+    assert!(d.rate_history().len() >= 8);
+    assert_eq!(d.dropped_at(), None);
+
+    // 増えなくなって SHOW_STALL たてば、その時刻を切れた時刻にする
+    let mut t = sec(10);
+    while d.state() == State::Sending {
+        t += ms(500);
+        d.progress(&size(Some(total)), t);
+        let _ = d.tick(t);
+    }
+    assert_eq!(d.state(), State::Reconnecting);
+    assert_eq!(d.dropped_at(), Some(t));
+    assert!(t >= sec(10) + SHOW_STALL);
+
+    // 処理が終われば、速度は 0（送っていないと分かっている）。切れた時刻は変えない
+    assert_eq!(d.exited(Exit::Other, t + ms(100)), None);
+    assert_eq!(d.kbps(t + ms(100)), Some(0));
+    assert_eq!(d.dropped_at(), Some(t));
+
+    // また送れたら、切れた時刻は消す
+    let at = d.respawn_at().unwrap();
+    assert_eq!(d.tick(at), Some(Action::Spawn));
+    send(&mut d, at, at + sec(2), 0, 375_000);
+    assert_eq!(d.state(), State::Sending);
+    assert_eq!(d.dropped_at(), None);
+
+    // 利用者が止めたら、速度も並びも消す
+    d.stop(at + sec(3));
+    assert_eq!(d.kbps(at + sec(3)), None);
+    assert!(d.rate_history().is_empty());
+}
