@@ -119,7 +119,9 @@ export function App() {
     make: () => {
       setOpening(null);
       newVenue(ew.newVenueName).then(
-        () => void startEditing(),
+        (r) => {
+          if (r.kind === "made") void startEditing();
+        },
         (e: unknown) => setOpening({ message: ew.edit(e as EditError), lines: [] }),
       );
     },

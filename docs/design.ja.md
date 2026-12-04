@@ -153,7 +153,18 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
 - `role` は `main`、`backup-hot`（常時送出）、`backup-standby`（待機）のどれか。PC2台の二重化で、同じファイルを役割だけ変えて使う（7.6）。
 - 二重化を使うときは `pair`（相手のアドレス、引き継ぎまでの秒数）を足す。合言葉は配信キーと同じく鍵の保管場所に置く。
 - `format` が知らない数字なら読み込まず、理由を出す。足りない項目を推測で補わない。
-- 保存するときは、同じフォルダの一時ファイルに書いてから元のファイルと置き換え、置き換える前のファイルを1つ残す（#47）。
+- 保存するときの決まり（#47 で決めた。2026-12-04）
+  - 同じフォルダの一時ファイルに新しい中身を書き、ディスクまで書き出してから元のファイルと置き換える（`crates/sender/src/save.rs`）。置き換えは Rust の `std::fs::rename` の1回の呼び出しで行う
+  - 置き換える前の中身を、同じフォルダの `<名前>.previous.json`（例：`サンプル会場A.livecarrier.previous.json`）に1つだけ残す。前に残したものは上書きする
+  - 書く中身は中核の `profile::write` の結果だけにする。配信キーは型にないので入らない
+  - 一時ファイルの名前は `.<ファイル名>.livecarrier-new`。落ちて残っていても、次の保存で上書きする
+  - 保存できなかったら、名前と配信先は前のままにする（窓は移した配信キーを元の名前へ戻す）。消した配信先の配信キーは保存できてから消す
+  - 新しく作った現場は OS の保存の窓で場所を選んでから保存する。最初に入れておく名前は現場の名前に `.livecarrier.json` を付けたもの。Windows と macOS のファイル名に使えない文字は `_` にする（`edit::file_name`）
+  - 根拠（2026-12-04 に確かめた）
+    - Windows：Microsoft は文書のようなファイルを丸ごと書き直すときに「新しいファイルに書いてから元と置き換える」やり方を勧めている（https://learn.microsoft.com/windows/win32/fileio/deprecation-of-txf ）。Rust の `rename` は Windows では `MoveFileExW` に `MOVEFILE_REPLACE_EXISTING` を渡して置き換える（https://doc.rust-lang.org/std/fs/fn.rename.html 、標準ライブラリの `library/std/src/sys/fs/windows.rs`）。置き換えが途中で止まらないことを Microsoft の文書は言い切っていない。`ReplaceFileW` の説明も途中の状態で失敗する場合を挙げている（https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-replacefilew ）
+    - macOS：`rename(2)` の説明は「途中でシステムが落ちても、新しい名前のファイルは必ず存在する」としている（https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/rename.2.html 。Apple の古い文書の保管庫にあるページ）。Rust の `File::sync_all` は Apple の OS では `fcntl(F_FULLFSYNC)` を呼ぶ（標準ライブラリの `library/std/src/sys/fs/unix.rs`）
+  - 試験：保存の処理を別の処理として動かし、4か所（一時ファイルを半分書いた・書き終えた・前の中身を残した・置き換えた）で落とす。どこで落としても、元のファイルは前の中身か新しい中身のどちらかで、`profile::read` で読める。CI の Linux・Windows・macOS で動かす
+  - 確かめていないこと：電源が切れたときの振る舞い。フォルダそのものはディスクへ書き出していないので、電源が切れた直後には前の中身に戻っていることがある（推測）
 - 読み込むときの決まり（#5 で決めた。2026-12-04）
   - `input.kind` は `device`（キャプチャ機器）か `test`（テスト信号）。テスト信号は `{ "kind": "test" }` だけで、機器の名前を書かない。
   - `protocol` は `srt`、`rtmps`、`rtmp` のどれか。`url` の頭と食い違えば読み込まない。SRT の `url` にはポートが要る。
@@ -417,7 +428,7 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
 - 配信先の欄の「Picture」「Bitrate」「Keyframe every」は、すべての配信先で同じ値を直す。欄の下に「すべての配信先で同じ値です」と出す
 - キーの欄には保存したキーを出さない（入っているか・入っていないか・確かめられないかだけを出す）。打ったキーは Enter か、欄を離れたときに保存し、欄を空に戻す。「押すと表示」はまだ保存していない打った文字にだけ効く
 - 見本 L6 の「Test this destination」と、最後に試した結果の文は、配信先を試す仕組みを作るときに出す。それまでは置かない
-- 見本の「Changes save as you type」は、ファイルへの保存（#47）を作るときに出す。それまでは、直した中身は開いているあいだだけ使う
+- 使える中身は、そのたびに現場ファイルへ保存する（6章の保存するときの決まり）。編集の右上に「Changes save as you type」（日本語は「直すとすぐ保存します」）と出す（見本 `L6-Edit.png`）
 - 入力の欄の下の確認（機器が見つかるか、その解像度とコマ数を出せるか、圧縮の部品）は中核が決める（`edit::input_edit`）。機器の一覧は編集に入ったときに1回取る。出せる形の比べ方は、macOS は `max_fps` とだけ、Windows は `min_fps`〜`max_fps` の範囲で比べる（`devices` の読み方と同じ）
 - 「Picture」で選べるのは、3840×2160・2560×1440・1920×1080・1280×720 と、60・59.94・50・30・29.97・25 の組み合わせ。ファイルの値がこの中になければ先頭に足す（黙って変えない）
 - 日本語は文節で折り返す（`word-break: auto-phrase`。対応していない表示では無視される）
@@ -443,6 +454,7 @@ crates/core      判断のすべて。OSに依らずテストできる
   clock          記録に付ける日本時間
   keys           配信キーを鍵の保管場所に置くときの名前
 crates/sender    送出役。FFmpeg の起動・停止・見張り、つなぎ直し、配信キーの保管。窓とは別の処理
+  save           現場ファイルを安全に保存する（窓が使う。6章）
 src-tauri        窓。送出役につなぎ、落ちたら立ち上げ直す
 src              画面（React）
 ffmpeg           組み立て方と固定の記録

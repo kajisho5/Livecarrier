@@ -62,6 +62,8 @@ export type EditWords = {
   wholeFile: string;
   edit(e: EditError): string;
   notUsedYet: string;
+  /** 編集の右上。直した中身は、そのたびに現場ファイルへ保存する（#47）。 */
+  savesAsYouType: string;
 };
 
 const PROBLEM_EN: Record<string, string> = {
@@ -253,9 +255,14 @@ const EN: EditWords = {
       }
       case "no_sender":
         return "The sender is not answering.";
+      case "not_saved":
+        return "Could not save the venue file, so nothing changed.";
+      case "no_venue":
+        return "No venue file is open.";
     }
   },
   notUsedYet: "Some changes had problems and were not used.",
+  savesAsYouType: "Changes save as you type",
 };
 
 const JA: EditWords = {
@@ -386,9 +393,14 @@ const JA: EditWords = {
       }
       case "no_sender":
         return "送出役が応答しません。";
+      case "not_saved":
+        return "現場ファイルに保存できなかったので、何も変えていません。";
+      case "no_venue":
+        return "現場ファイルを開いていません。";
     }
   },
   notUsedYet: "問題のあった変更は使っていません。",
+  savesAsYouType: "直すとすぐ保存します",
 };
 
 export const EDIT_WORDS: Record<Lang, EditWords> = { en: EN, ja: JA };

@@ -345,7 +345,7 @@ export function Editor({
     const audio = d.kind === "device" ? deviceOptions("audio", d.audio) : null;
     return (
       <>
-        <PaneTitle title={ew.input} />
+        <PaneTitle title={ew.input} note={ew.savesAsYouType} />
         <div className="grid grid-cols-2 gap-x-5">
           <TextField
             label={ew.venueName}
@@ -438,7 +438,7 @@ export function Editor({
       change({ ...latest.current, outputs: latest.current.outputs.map((x) => (x.id === o.id ? { ...x, ...patch } : x)) }, now);
     return (
       <>
-        <PaneTitle title={o.label === "" ? ew.newDestination : o.label} />
+        <PaneTitle title={o.label === "" ? ew.newDestination : o.label} note={ew.savesAsYouType} />
         <div className="grid grid-cols-2 gap-x-5">
           <TextField label={ew.name} value={o.label} problem={at("label")} onChange={(label) => set({ label })} />
           <Segmented
@@ -493,11 +493,14 @@ export function Editor({
   }
 }
 
-function PaneTitle({ title }: { title: string }) {
+function PaneTitle({ title, note }: { title: string; note: string }) {
   return (
-    <h1 className="m-0 truncate text-[26px] font-semibold leading-[34px]" style={{ height: 64 }} title={title}>
-      {title}
-    </h1>
+    <div className="flex items-start gap-6" style={{ height: 64 }}>
+      <h1 className="m-0 min-w-0 flex-1 truncate text-[26px] font-semibold leading-[34px]" title={title}>
+        {title}
+      </h1>
+      <p className="m-0 shrink-0 pt-[8px] text-[13px] leading-[17px] text-mute">{note}</p>
+    </div>
   );
 }
 

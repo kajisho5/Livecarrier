@@ -53,6 +53,35 @@ pub fn fresh_output_id<'a>(used: impl IntoIterator<Item = &'a str>) -> String {
         .expect("使っている名前は有限なので、いつか空きがある")
 }
 
+/// 新しく作った現場を保存するときに、保存の窓に最初に入れておくファイルの名前（設計書 6章の `.livecarrier.json`）。
+/// Windows と macOS のファイル名に使えない文字は `_` にする。利用者は保存の窓で名前を変えられる。
+pub fn file_name(venue_name: &str) -> String {
+    let mut stem: String = venue_name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    // Windows は名前の終わりの点と空白を落とす
+    stem.truncate(stem.trim_end_matches(['.', ' ']).len());
+    let stem = stem.trim_start().to_string();
+    let reserved = ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .map(|s| s.to_string())
+        .chain((1..=9).flat_map(|n| [format!("COM{n}"), format!("LPT{n}")]))
+        .any(|r| r.eq_ignore_ascii_case(&stem));
+    if stem.is_empty() {
+        "venue.livecarrier.json".to_string()
+    } else if reserved {
+        // 拡張子が付いていても使えない名前（CON など）
+        format!("{stem}_.livecarrier.json")
+    } else {
+        format!("{stem}.livecarrier.json")
+    }
+}
+
 /// 現場の中身を置き換えるときに、鍵の保管場所で行うこと。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct KeyChanges {
@@ -585,5 +614,23 @@ mod tests {
         let d = devices(Listed::Unknown(Why::NoModes), MAC);
         let e = input_edit(&p, Some(&d), Pick::Checking);
         assert_eq!(e.checks[0].mark, CheckMark::Unknown);
+    }
+
+    #[test]
+    fn file_names_are_usable_on_both_systems() {
+        assert_eq!(
+            file_name("サンプル会場A 定例配信"),
+            "サンプル会場A 定例配信.livecarrier.json"
+        );
+        assert_eq!(
+            file_name("Example Live: 1/2"),
+            "Example Live_ 1_2.livecarrier.json"
+        );
+        assert_eq!(file_name(" a?b*\\c\t. "), "a_b__c_.livecarrier.json");
+        assert_eq!(file_name(""), "venue.livecarrier.json");
+        assert_eq!(file_name("..."), "venue.livecarrier.json");
+        assert_eq!(file_name("con"), "con_.livecarrier.json");
+        assert_eq!(file_name("COM3"), "COM3_.livecarrier.json");
+        assert_eq!(file_name("COM10"), "COM10.livecarrier.json");
     }
 }
