@@ -74,23 +74,25 @@ fi
 # ---- libsrt（SRT） ----
 # 暗号の部品は入れない（ENABLE_ENCRYPTION=OFF）。理由は ffmpeg/PINNED.md の「SRT の暗号」。
 fetch_pinned srt "$SRT_REPO" "$SRT_TAG" "$SRT_COMMIT"
-cmake -S "$work/srt" -B "$work/srt-build" "${cmake_common[@]}" \
-  -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DENABLE_APPS=OFF \
-  -DENABLE_ENCRYPTION=OFF -DENABLE_STDCXX_SYNC=ON
+srt_args=(-DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DENABLE_APPS=OFF -DENABLE_ENCRYPTION=OFF -DENABLE_STDCXX_SYNC=ON)
+if [ "$target" = windows-x86_64 ]; then
+  # libsrt は C++ の土台（libstdc++ など）の名前を srt.pc に書き出す。その中の libgcc_s は
+  # 「別のファイルに頼る」形のもので、1つにまとめる（-static）ときにぶつかる。
+  # 書き出しを止め、C++ の土台は FFmpeg の側で --extra-libs=-lstdc++ として渡す
+  srt_args+=(-DENABLE_CXX_DEPS=OFF)
+fi
+cmake -S "$work/srt" -B "$work/srt-build" "${cmake_common[@]}" "${srt_args[@]}"
 cmake --build "$work/srt-build" --parallel "$jobs"
 cmake --install "$work/srt-build"
 cp "$work/srt/LICENSE" "$out/licenses/libsrt-LICENSE.txt"
 
 if [ "$target" = windows-x86_64 ]; then
   # ---- libvpl（h264_qsv） ----
-  # libvpl は C++ で書かれている。FFmpeg（C）と1つにまとめるとき C++ の土台も一緒に入るよう、
-  # libvpl が用意している CXX_LIB で vpl.pc に書かせる
   fetch_pinned libvpl "$VPL_REPO" "$VPL_TAG" "$VPL_COMMIT"
   # MinGW で組み立てられるようにする手直し（理由は ffmpeg/PINNED.md の「手直し」）
   git -C "$work/libvpl" apply "$here/patches/libvpl-mingw-wcscpy_s.patch"
   cmake -S "$work/libvpl" -B "$work/libvpl-build" "${cmake_common[@]}" \
-    -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_EXAMPLES=OFF \
-    -DCXX_LIB=-lstdc++
+    -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_EXAMPLES=OFF
   cmake --build "$work/libvpl-build" --parallel "$jobs"
   cmake --install "$work/libvpl-build"
   cp "$work/libvpl/LICENSE" "$out/licenses/libvpl-LICENSE.txt"
@@ -139,6 +141,7 @@ case "$target" in
       --enable-libvpl
       --extra-cflags=-I../deps/include
       "--extra-ldflags=-static -Wl,--no-insert-timestamp"
+      --extra-libs=-lstdc++
     )
     ;;
   macos-arm64)
