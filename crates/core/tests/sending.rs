@@ -2,8 +2,8 @@
 
 use livecarrier_core::args::{Os, VideoEncoder};
 use livecarrier_core::ipc::{
-    decode, encode, CaptureView, DestinationView, Refusal, Request, Response, Session, StateView,
-    Status, MAX_LINE, PROTOCOL,
+    decode, encode, CaptureView, DestinationView, KeyProblem, Refusal, Request, Response, Session,
+    StateView, Status, MAX_LINE, PROTOCOL,
 };
 use livecarrier_core::link::{Link, LinkAction};
 use livecarrier_core::plan::{plan, PlanProblem};
@@ -182,6 +182,19 @@ fn requests_and_responses_round_trip() {
         Request::Stop {},
         Request::Status {},
         Request::Quit {},
+        Request::SaveKey {
+            profile_name: "サンプル会場A 定例配信".into(),
+            key_ref: "main".into(),
+            key: StreamKey::new("example-key-0001".into()).unwrap(),
+        },
+        Request::DeleteKey {
+            profile_name: "サンプル会場A 定例配信".into(),
+            key_ref: "main".into(),
+        },
+        Request::KeyState {
+            profile_name: "サンプル会場A 定例配信".into(),
+            key_ref: "main".into(),
+        },
     ];
     for r in requests {
         let line = encode(&r);
@@ -214,6 +227,44 @@ fn requests_and_responses_round_trip() {
         },
     };
     assert_eq!(decode::<Response>(&encode(&refused)), Some(refused));
+    for r in [
+        Response::KeySaved {},
+        Response::KeyDeleted { existed: true },
+        Response::KeyState { present: false },
+        Response::KeyFailed {
+            problem: KeyProblem::NoAccess,
+        },
+        Response::Refused {
+            reason: Refusal::KeyUnavailable {
+                output_id: "main".into(),
+                problem: KeyProblem::Unreadable,
+            },
+        },
+    ] {
+        assert_eq!(decode::<Response>(&encode(&r)), Some(r));
+    }
+}
+
+#[test]
+fn a_key_that_could_change_the_ffmpeg_line_is_not_read() {
+    // JSON の中の書き方（\n、\u0000）で、改行や制御文字を送ってくる
+    for key in ["", "abc def", r"abc\ndef", r"abc\u0000", r"abc\t"] {
+        let line = format!(
+            r#"{{"type":"save_key","profile_name":"サンプル会場A","key_ref":"main","key":"{key}"}}"#
+        );
+        assert_eq!(decode::<Request>(&line), None, "{line}");
+    }
+}
+
+#[test]
+fn the_debug_form_of_a_save_request_hides_the_key() {
+    let r = Request::SaveKey {
+        profile_name: "サンプル会場A".into(),
+        key_ref: "main".into(),
+        key: StreamKey::new("example-key-0001".into()).unwrap(),
+    };
+    let shown = format!("{r:?}");
+    assert!(!shown.contains("example-key-0001"), "{shown}");
 }
 
 #[test]

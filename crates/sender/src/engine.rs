@@ -17,9 +17,11 @@ use livecarrier_core::progress::{classify_exit, Block};
 use livecarrier_core::redact::{redact, CommandLine, StreamKey};
 use livecarrier_core::state::{Action, Capture, Destination};
 use livecarrier_core::VERSION;
+use std::collections::HashMap;
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// 送出役のなかの出来事。
@@ -68,7 +70,7 @@ pub struct Engine {
     started: Instant,
     ffmpeg: PathBuf,
     runtime_dir: PathBuf,
-    keys: Box<dyn KeySource>,
+    keys: Arc<dyn KeySource>,
     events: Sender<Event>,
     running: Option<Running>,
     quitting: bool,
@@ -83,7 +85,7 @@ impl Engine {
     pub fn new(
         ffmpeg: PathBuf,
         runtime_dir: PathBuf,
-        keys: Box<dyn KeySource>,
+        keys: Arc<dyn KeySource>,
         events: Sender<Event>,
     ) -> Self {
         Self {
@@ -137,6 +139,11 @@ impl Engine {
                 self.quitting = true;
                 Response::Bye {}
             }
+            // 鍵の保管場所への頼みは、窓とのつながりごとの処理で答える（`keys::answer`）。
+            // 鍵の保管場所が待たせても、FFmpeg の見張りを止めないため。ここには来ない
+            Request::SaveKey { .. } | Request::DeleteKey { .. } | Request::KeyState { .. } => {
+                Response::BadRequest {}
+            }
         }
     }
 
@@ -159,19 +166,33 @@ impl Engine {
             return Err(Refusal::NoOutputs);
         }
         let ports = free_ports(count).ok_or(Refusal::NoHandoffPort)?;
-        let keys = &self.keys;
-        let plan =
-            plan(&profile, os, encoder, &ports, |o| keys.key(&o.key_ref)).map_err(|p| match p {
-                PlanProblem::NoOutputs => Refusal::NoOutputs,
-                PlanProblem::PortCount => Refusal::NoHandoffPort,
-                PlanProblem::KeyMissing { output_id } => Refusal::KeyMissing { output_id },
-                PlanProblem::Forward { output_id, .. } => Refusal::BadOutput { output_id },
-                PlanProblem::Capture(_) => Refusal::BadCapture,
-            })?;
-        let keys: Vec<StreamKey> = enabled_outputs(&profile)
-            .iter()
-            .filter_map(|o| self.keys.key(&o.key_ref))
-            .collect();
+        // キーは始めるときに1回だけ読む。送出の最中に保存し直したキーは、次に始めるときから使う
+        let mut found: HashMap<String, StreamKey> = HashMap::new();
+        for o in enabled_outputs(&profile) {
+            match self.keys.read(&profile.name, &o.key_ref) {
+                Ok(Some(k)) => {
+                    found.insert(o.key_ref.clone(), k);
+                }
+                Ok(None) => {}
+                Err(problem) => {
+                    return Err(Refusal::KeyUnavailable {
+                        output_id: o.id.clone(),
+                        problem,
+                    })
+                }
+            }
+        }
+        let plan = plan(&profile, os, encoder, &ports, |o| {
+            found.get(&o.key_ref).cloned()
+        })
+        .map_err(|p| match p {
+            PlanProblem::NoOutputs => Refusal::NoOutputs,
+            PlanProblem::PortCount => Refusal::NoHandoffPort,
+            PlanProblem::KeyMissing { output_id } => Refusal::KeyMissing { output_id },
+            PlanProblem::Forward { output_id, .. } => Refusal::BadOutput { output_id },
+            PlanProblem::Capture(_) => Refusal::BadCapture,
+        })?;
+        let keys: Vec<StreamKey> = found.into_values().collect();
         let now = self.now();
         let mut running = Running {
             session: Session {

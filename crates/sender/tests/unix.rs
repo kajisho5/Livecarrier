@@ -4,7 +4,8 @@
 //! （`scripts/verify/sender_e2e.py`）。ここでは、窓とのやりとり、見張り役、残った処理の片付けを確かめる。
 #![cfg(unix)]
 
-use livecarrier_core::ipc::{Refusal, Request, Response, PROTOCOL};
+use livecarrier_core::ipc::{KeyProblem, Refusal, Request, Response, PROTOCOL};
+use livecarrier_core::redact::StreamKey;
 use livecarrier_sender::client::Client;
 use livecarrier_sender::paths::RUNTIME_DIR_NAME;
 use std::io::Write;
@@ -120,6 +121,19 @@ fn talks_to_the_window_and_quits_when_asked() {
         }
         other => panic!("{other:?}"),
     }
+    // Linux には使える鍵の保管場所がない。保存したふりをせず、そう答える（#10）
+    assert_eq!(
+        client
+            .request(Request::SaveKey {
+                profile_name: "サンプル会場A".into(),
+                key_ref: "main".into(),
+                key: StreamKey::new("example-key-0001".into()).unwrap(),
+            })
+            .unwrap(),
+        Response::KeyFailed {
+            problem: KeyProblem::NoStore
+        }
+    );
     // Linux は送出役の対象ではない（同梱の FFmpeg がない）。推測で動かさずに断る
     assert_eq!(
         client
