@@ -8,8 +8,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 target="${1:?対象（windows-x86_64 か macos-arm64）を指定してください}"
 out="${2:?出力先のフォルダを指定してください}"
 
-# PINNED.md の「| windows-x86_64 | ffmpeg.exe | `<64桁>` |」の行から読む
-row="$(grep -E "^\| *$target *\|" "$here/PINNED.md" || true)"
+# PINNED.md の「実行ファイルの指紋（SHA-256）」の表の「| windows-x86_64 | ffmpeg.exe | `<64桁>` |」の行から読む
+# （「署名を除いた中身の指紋」の表は、組み立てたものとは比べない）
+row="$(awk '/^### /{on = ($0 == "### 実行ファイルの指紋（SHA-256）")} on' "$here/PINNED.md" | grep -E "^\| *$target *\|" || true)"
 pinned="$(grep -oE '[0-9a-f]{64}' <<<"$row" || true)"
 if [ "$(wc -l <<<"$pinned")" -ne 1 ] || [ -z "$pinned" ]; then
   echo "失敗: ffmpeg/PINNED.md に $target の SHA-256 が1つだけ書かれている必要があります" >&2

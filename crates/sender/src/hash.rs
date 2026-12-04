@@ -1,8 +1,38 @@
-//! 同梱の FFmpeg の指紋を確かめる（#8）。
+//! 同梱の FFmpeg の指紋を確かめる（#8、#53）。
 
+use livecarrier_core::ipc::Refusal;
+use livecarrier_core::macho;
+use livecarrier_core::pinned::Pinned;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
 use std::path::Path;
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `path` の FFmpeg が、固定したもの（`pinned`）と同じか。
+/// macOS は署名の部分を除いた中身で比べる（署名を付け直すとファイル全体の値は変わるため）。
+pub fn check_pinned(path: &Path, pinned: &Pinned) -> Result<(), Refusal> {
+    if !path.is_file() {
+        return Err(Refusal::FfmpegMissing);
+    }
+    let same = match pinned.without_signature {
+        Some(want) => {
+            let bytes = std::fs::read(path).map_err(|_| Refusal::FfmpegMissing)?;
+            match macho::without_signature(&bytes) {
+                Ok(code) => hex(&Sha256::digest(&code)) == want,
+                Err(_) => false,
+            }
+        }
+        None => sha256_file(path).map_err(|_| Refusal::FfmpegMissing)? == pinned.sha256,
+    };
+    if same {
+        Ok(())
+    } else {
+        Err(Refusal::FfmpegMismatch)
+    }
+}
 
 /// ファイルの SHA-256（16進の小文字）。
 pub fn sha256_file(path: &Path) -> io::Result<String> {
@@ -16,11 +46,7 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    Ok(hex(&hasher.finalize()))
 }
 
 #[cfg(test)]

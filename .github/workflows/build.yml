@@ -62,6 +62,9 @@ jobs:
             target: windows-x86_64
             ext: .exe
             py: python
+            encoder: h264_mf
+            # NSIS の組み立てはこのフォルダのファイルを入れる
+            bundled_sender: target/release/livecarrier-sender.exe
           - name: macOS
             os: macos-15
             artifact: livecarrier-macos
@@ -70,6 +73,9 @@ jobs:
             target: macos-arm64
             ext: ""
             py: python3
+            encoder: h264_videotoolbox
+            # 署名を付け直したあとの、アプリの中のもの
+            bundled_sender: target/release/bundle/macos/Livecarrier.app/Contents/MacOS/livecarrier-sender
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -95,7 +101,7 @@ jobs:
           EXT: ${{ matrix.ext }}
         run: |
           # 指紋が ffmpeg/PINNED.md と違えば止まる
-          want=$(grep -F "| $TARGET |" ffmpeg/PINNED.md | grep -oE '[0-9a-f]{64}' | head -1)
+          want=$(awk '/^### /{on = ($0 == "### 実行ファイルの指紋（SHA-256）")} on' ffmpeg/PINNED.md | grep -F "| $TARGET |" | grep -oE '[0-9a-f]{64}')
           got=$(${{ matrix.py }} -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "build/ffmpeg/ffmpeg$EXT")
           echo "pinned $want"; echo "got    $got"
           test -n "$want" && test "$want" = "$got"
@@ -141,6 +147,37 @@ jobs:
           kill -0 "$pid" || { echo "the app exited on its own after the window was ready"; exit 1; }
           kill "$pid"
           wait "$pid" 2>/dev/null || true
+      - name: Check that the bundled sender accepts the bundled FFmpeg
+        shell: bash
+        env:
+          SENDER: ${{ matrix.bundled_sender }}
+          ENCODER: ${{ matrix.encoder }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          # 同梱の送出役に送出を頼む。配信キーはまだ保管できない（#10）ので「キーが入っていない」と断られれば、
+          # その前に行う同梱の FFmpeg の照合（macOS は署名を付け直したもの、#53）は通っている。
+          # 「FFmpeg が違う」と断られたら失敗にする
+          cargo build --release -p livecarrier-sender --example window_standin
+          if [ "$RUNNER_OS" = macOS ]; then
+            # 前の手順のアプリが起動した送出役（アプリの外のもの）が終わるのを待つ
+            for i in $(seq 1 30); do pgrep -x livecarrier-sender >/dev/null || break; sleep 1; done
+            pgrep -x livecarrier-sender && { echo "an earlier sender is still running"; exit 1; }
+          fi
+          cat >profile.json <<'JSON'
+          {"format": 1, "name": "サンプル会場A 同梱の確認", "role": "main", "input": {"kind": "test"},
+           "video": {"width": 1280, "height": 720, "fps": "30", "bitrate_kbps": 3000, "keyframe_sec": 2},
+           "audio": {"bitrate_kbps": 128, "sample_rate": 48000, "channels": 2},
+           "outputs": [{"id": "main", "slot": "main", "label": "Example Live メイン", "protocol": "srt",
+             "url": "srt://127.0.0.1:19460", "key_ref": "main", "enabled": true, "return_url": null}],
+           "monitor": {"silence_sec": 10, "freeze_sec": 10, "black_sec": 10, "audio_target_lufs": -24, "alarm_sound": true}}
+          JSON
+          "target/release/examples/window_standin$EXT" "$SENDER" profile.json "$ENCODER" >standin.out 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do grep -q "standin: start" standin.out && break; sleep 1; done
+          kill "$pid"; wait "$pid" 2>/dev/null || true
+          cat standin.out
+          grep "standin: start" standin.out | grep -q "KeyMissing" || { echo "the bundled sender did not get past the FFmpeg check"; exit 1; }
+          echo "the bundled sender accepted the bundled FFmpeg"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}
@@ -189,6 +226,24 @@ jobs:
         run: |
           chmod +x "build/ffmpeg/ffmpeg$EXT"
           cp "build/ffmpeg/ffmpeg$EXT" "target/release/ffmpeg$EXT"
+          if [ "$RUNNER_OS" = macOS ]; then
+            # 配るときと同じように署名を付け直す。ファイル全体の値は変わるが、照合は通る（#53）
+            codesign --force --sign - "target/release/ffmpeg"
+            whole=$(shasum -a 256 target/release/ffmpeg | cut -d' ' -f1)
+            echo "after signing again: $whole"
+            [ "$whole" != 42dfdcf4467ae20e63d2e88ccffcd149796264d3e04d8274f890b2fe0a7b9e40 ] || { echo "signing did not change the file"; exit 1; }
+          fi
+          "target/release/examples/check_ffmpeg$EXT" "target/release/ffmpeg$EXT" ${{ matrix.target }}
+      - name: A changed FFmpeg is refused
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          # 中身（実行される部分）を1バイト変えた写しは、照合に通らない
+          cp "target/release/ffmpeg$EXT" changed-ffmpeg
+          ${{ matrix.py }} -c "import sys; p=sys.argv[1]; b=bytearray(open(p,'rb').read()); b[len(b)//3]^=1; open(p,'wb').write(b)" changed-ffmpeg
+          if "target/release/examples/check_ffmpeg$EXT" changed-ffmpeg ${{ matrix.target }}; then
+            echo "a changed FFmpeg was accepted"; exit 1
+          fi
       - name: Run
         env:
           EXT: ${{ matrix.ext }}

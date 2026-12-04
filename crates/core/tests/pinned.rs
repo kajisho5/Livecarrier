@@ -1,13 +1,13 @@
-//! 中核の指紋の写しが `ffmpeg/PINNED.md` と同じか（#8）。
+//! 中核の指紋の写しが `ffmpeg/PINNED.md` と同じか（#8、#53）。
 
 use livecarrier_core::pinned::FFMPEG;
 
-#[test]
-fn copy_matches_pinned_md() {
-    let md = include_str!("../../../ffmpeg/PINNED.md");
-    // 「| 対象 | ファイル | SHA-256 |」の表の行を読む
-    let rows: Vec<(String, String, String)> = md
-        .lines()
+/// `heading` の見出しの下にある「| 対象 | ファイル | 値 |」の表の行。
+fn table(md: &str, heading: &str) -> Vec<(String, String, String)> {
+    md.lines()
+        .skip_while(|l| l.trim() != heading)
+        .skip(1)
+        .take_while(|l| !l.starts_with('#'))
         .filter_map(|l| {
             let cells: Vec<&str> = l
                 .trim()
@@ -25,7 +25,14 @@ fn copy_matches_pinned_md() {
                 None
             }
         })
-        .collect();
+        .collect()
+}
+
+const MD: &str = include_str!("../../../ffmpeg/PINNED.md");
+
+#[test]
+fn copy_matches_pinned_md() {
+    let rows = table(MD, "### 実行ファイルの指紋（SHA-256）");
     assert_eq!(rows.len(), FFMPEG.len(), "{rows:?}");
     for p in FFMPEG {
         assert!(
@@ -34,4 +41,28 @@ fn copy_matches_pinned_md() {
             "{p:?} is not in PINNED.md"
         );
     }
+}
+
+#[test]
+fn without_signature_matches_pinned_md() {
+    let rows = table(MD, "### 署名を除いた中身の指紋（macOS、#53）");
+    let ours: Vec<_> = FFMPEG
+        .iter()
+        .filter_map(|p| p.without_signature.map(|h| (p.target, p.file, h)))
+        .collect();
+    assert_eq!(rows.len(), ours.len(), "{rows:?}");
+    for (target, file, sha) in ours {
+        assert!(
+            rows.iter()
+                .any(|(t, f, h)| t == target && f == file && h == sha),
+            "{target} is not in PINNED.md"
+        );
+    }
+    // macOS は署名を除いた値で照らす
+    assert!(FFMPEG
+        .iter()
+        .find(|p| p.target == "macos-arm64")
+        .unwrap()
+        .without_signature
+        .is_some());
 }
