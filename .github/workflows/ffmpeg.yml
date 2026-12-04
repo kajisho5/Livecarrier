@@ -1,0 +1,128 @@
+# 同梱する FFmpeg を自分たちで組み立てる（イシュー #1、docs/design.ja.md 5章）。
+# 固定の中身は ffmpeg/versions.env、記録は ffmpeg/PINNED.md。
+name: FFmpeg
+
+on:
+  pull_request:
+    paths:
+      - "ffmpeg/**"
+      - ".github/workflows/ffmpeg.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ffmpeg/**"
+      - ".github/workflows/ffmpeg.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ffmpeg-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Fetch the official source and verify its signature
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download from ffmpeg.org, verify the PGP signature and the SHA-256
+        run: ffmpeg/fetch-source.sh build/src
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-source
+          path: build/src
+          if-no-files-found: error
+          retention-days: 90
+
+  build:
+    name: Build for ${{ matrix.target }}
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x86_64
+            os: windows-2025
+            shell: msys2 {0}
+          - target: macos-arm64
+            os: macos-15
+            shell: bash
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up the compiler (MSYS2 UCRT64)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            make
+            diffutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-source
+          path: build/src
+
+      - name: Record the tools used for this build
+        run: |
+          mkdir -p build/out/reports
+          {
+            echo "target: ${{ matrix.target }}"
+            echo "runner label: ${{ matrix.os }}"
+            echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "uname: $(uname -srm)"
+            echo
+            if [ "${{ matrix.target }}" = windows-x86_64 ]; then
+              pacman -Q
+            else
+              sw_vers
+              xcodebuild -version
+              clang --version
+              cmake --version
+              pkg-config --version
+              make --version | head -n 1
+              git --version
+            fi
+          } >build/out/reports/toolchain.txt
+          cat build/out/reports/toolchain.txt
+
+      - name: Build
+        run: ffmpeg/build.sh ${{ matrix.target }} build/src build/work build/out
+
+      - name: Check the build (version, license, encoders, protocols)
+        run: ffmpeg/check-build.sh ${{ matrix.target }} build/out
+
+      - name: Show the outputs kept as artifacts
+        if: always()
+        run: |
+          for f in version encoders protocols linked-libraries; do
+            echo "::group::$f"
+            cat "build/out/reports/$f.txt" || true
+            echo "::endgroup::"
+          done
+          cat build/out/SHA256SUMS.txt || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: build/out
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Compare the SHA-256 with ffmpeg/PINNED.md
+        run: ffmpeg/check-pinned.sh ${{ matrix.target }} build/out
