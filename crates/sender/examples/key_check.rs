@@ -55,14 +55,16 @@ fn random_key() -> StreamKey {
 /// 新しく起動した送出役につなぐ。前の確認の送出役（試験用のキーを読むものなど）が動いていれば、
 /// 窓がつながっていない送出役は少しで終わる（`IDLE_EXIT`）ので、終わるのを待ってから起動する。
 fn connect(sender: &Path, runtime_dir: &Path) -> Result<Client, String> {
-    let deadline = Instant::now() + livecarrier_sender::IDLE_EXIT * 3;
+    // つなぐたびに送出役の「窓がいない」時間は数え直しになるので、確かめる間は IDLE_EXIT より長く空ける
+    let mut tries = 0;
     while let Ok((c, pid)) = Client::connect(runtime_dir, sender) {
         drop(c);
-        if Instant::now() > deadline {
+        tries += 1;
+        if tries > 3 {
             return Err(format!("an earlier sender (pid {pid}) is still running"));
         }
         println!("key_check: waiting for an earlier sender (pid {pid}) to end");
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(livecarrier_sender::IDLE_EXIT + Duration::from_secs(5));
     }
     let pid = spawn_sender(sender, &paths::sender_log(runtime_dir))
         .map_err(|e| format!("could not start the sender: {e}"))?;
@@ -209,8 +211,15 @@ fn run() -> Result<(), String> {
     }
 
     // キーの文字がどのファイルにも無い
-    let mut places = vec![runtime_dir];
-    places.extend(folders);
+    // 別のフォルダの中にあるフォルダは、二重に数えないよう外す（Windows は送出役の置き場がアプリのフォルダの中）
+    let mut places: Vec<PathBuf> = Vec::new();
+    for p in std::iter::once(runtime_dir).chain(folders) {
+        let p = std::fs::canonicalize(&p).unwrap_or(p);
+        if !places.iter().any(|q| p.starts_with(q)) {
+            places.retain(|q| !q.starts_with(&p));
+            places.push(p);
+        }
+    }
     // そのままの形と、UTF-16（Windows の文字の形）の両方を探す
     let text = key.for_key_store();
     let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
