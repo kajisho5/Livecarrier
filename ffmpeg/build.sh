@@ -83,11 +83,14 @@ cp "$work/srt/LICENSE" "$out/licenses/libsrt-LICENSE.txt"
 
 if [ "$target" = windows-x86_64 ]; then
   # ---- libvpl（h264_qsv） ----
+  # libvpl は C++ で書かれている。FFmpeg（C）と1つにまとめるとき C++ の土台も一緒に入るよう、
+  # libvpl が用意している CXX_LIB で vpl.pc に書かせる
   fetch_pinned libvpl "$VPL_REPO" "$VPL_TAG" "$VPL_COMMIT"
   # MinGW で組み立てられるようにする手直し（理由は ffmpeg/PINNED.md の「手直し」）
   git -C "$work/libvpl" apply "$here/patches/libvpl-mingw-wcscpy_s.patch"
   cmake -S "$work/libvpl" -B "$work/libvpl-build" "${cmake_common[@]}" \
-    -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_EXAMPLES=OFF
+    -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_EXAMPLES=OFF \
+    -DCXX_LIB=-lstdc++
   cmake --build "$work/libvpl-build" --parallel "$jobs"
   cmake --install "$work/libvpl-build"
   cp "$work/libvpl/LICENSE" "$out/licenses/libvpl-LICENSE.txt"
