@@ -59,7 +59,8 @@ pub enum Top {
 #[serde(rename_all = "snake_case")]
 pub enum ScreenAction {
     StartAll,
-    StopAll,
+    /// 送出中の本番ロック（見本 L1・L2）。設定と入力を変えられない。止めるのは配信先ごとの長押し（#12）。
+    Locked,
 }
 
 /// 印（`DESIGN.md` 6章）。
@@ -297,6 +298,24 @@ pub fn decide(f: &Facts) -> Screen {
     sending(status, f)
 }
 
+/// 配信先の停止で何を止めるか（#12）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopWhat {
+    /// その配信先だけ。
+    Output,
+    /// 取り込み・圧縮も含めてすべて。送っている配信先がこれだけのとき。
+    All,
+}
+
+/// 送出中は上の帯に「すべて停止」を置かない（見本 L1・L2 は本番ロックの印だけ）。
+/// そのかわり、送っている最後の配信先を止めたら、取り込み・圧縮も止めて送出を終える。
+pub fn stop_what(status: &Status, output_id: &str) -> StopWhat {
+    match &status.session {
+        Some(s) if s.outputs.iter().all(|id| id == output_id) => StopWhat::All,
+        _ => StopWhat::Output,
+    }
+}
+
 /// 始められるか。送出役が答えていて、圧縮の部品が決まっていて、「使う」配信先が1つ以上あり、そのキーが全部入っている。
 fn ready(p: &Profile, f: &Facts) -> bool {
     let outputs = enabled_outputs(p);
@@ -394,7 +413,7 @@ fn sending(status: &Status, f: &Facts) -> Screen {
     Screen {
         venue: session.map(|s| s.profile_name.clone()),
         top,
-        action: (!stopping).then_some(ScreenAction::StopAll),
+        action: (!stopping).then_some(ScreenAction::Locked),
         input: profile.as_ref().map(input_view),
         compress: encoder.into(),
         return_video: profile.as_ref().map(return_view),
@@ -682,7 +701,7 @@ mod tests {
             encoder: Pick::Checking,
         });
         assert_eq!(s.top, Top::OnAir { seconds: 4368 });
-        assert_eq!(s.action, Some(ScreenAction::StopAll));
+        assert_eq!(s.action, Some(ScreenAction::Locked));
         assert_eq!(s.venue.as_deref(), Some("サンプル会場A"));
         assert_eq!(s.compress, Compress::Chosen { label: "NVENC" });
         assert_eq!(s.trunk, Line::Flowing);
@@ -820,6 +839,22 @@ mod tests {
             });
             assert_eq!(s.awake, said);
         }
+    }
+
+    #[test]
+    fn stopping_the_last_destination_stops_everything() {
+        let mut st = on_air(vec![
+            dest("a", StateView::Sending),
+            dest("b", StateView::Sending),
+        ]);
+        st.session.as_mut().unwrap().outputs = vec!["a".into(), "b".into()];
+        assert_eq!(stop_what(&st, "a"), StopWhat::Output);
+        st.session.as_mut().unwrap().outputs = vec!["b".into()];
+        assert_eq!(stop_what(&st, "b"), StopWhat::All);
+        // 送っていない配信先を止めるよう言われても、送っているものは止めない
+        assert_eq!(stop_what(&st, "a"), StopWhat::Output);
+        st.session = None;
+        assert_eq!(stop_what(&st, "a"), StopWhat::Output);
     }
 
     #[test]

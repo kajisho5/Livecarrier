@@ -50,6 +50,59 @@ struct Shared {
     orders: Mutex<Option<mpsc::Sender<Asked>>>,
     /// 最後に取った機器の一覧。まだ取っていなければ `None`。
     devices: Mutex<Option<Devices>>,
+    /// 送出中に閉じるときに確かめる文（画面の言葉。画面が描けたら受け取る）。
+    close_words: Mutex<Option<CloseWords>>,
+    /// 閉じてよいと確かめた（もう一度は聞かない）。
+    may_close: AtomicBool,
+}
+
+/// 送出中に窓を閉じる・終了するときに確かめる文（#12）。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct CloseWords {
+    title: String,
+    message: String,
+    close: String,
+    keep: String,
+}
+
+/// 閉じる・終了する前に確かめるか。送っていないと確かめられたときだけ聞かない（分からないときも聞く）。
+fn must_ask_before_closing(shared: &Shared) -> bool {
+    !shared.may_close.load(Ordering::SeqCst) && idle(shared).is_err()
+}
+
+/// 確かめる窓を出し、閉じてよいと言われたら `then` を呼ぶ。
+fn ask_before_closing(
+    app: &tauri::AppHandle,
+    shared: &Arc<Shared>,
+    then: impl FnOnce() + Send + 'static,
+) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let words = lock(&shared.close_words).clone().unwrap_or(CloseWords {
+        // 画面が描ける前は画面の言葉を受け取っていない
+        title: "Livecarrier may be sending".into(),
+        message: "Closing this window does not stop sending.".into(),
+        close: "Close the window".into(),
+        keep: "Keep it open".into(),
+    });
+    let shared = Arc::clone(shared);
+    app.dialog()
+        .message(words.message)
+        .title(words.title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            words.close,
+            words.keep,
+        ))
+        .show(move |close| {
+            record(
+                &shared.log,
+                &format!("asked before closing while sending: close={close}"),
+            );
+            if close {
+                shared.may_close.store(true, Ordering::SeqCst);
+                then();
+            }
+        });
 }
 
 /// 鍵をかけたものを取る。ほかのスレッドが途中で落ちていても、中身はそのまま使う（値を足し引きするだけのため）。
@@ -103,7 +156,13 @@ fn app_info() -> AppInfo {
 /// 窓が画面を描き終えたときに、描いた名前と、受け取ったバージョンを添えて呼ぶ。
 /// 標準出力に1行書く。GitHub Actions の起動の確認は、この行で「窓が描けて、アプリまで届いた」ことを見る。
 #[tauri::command]
-fn window_ready(name: String, version: String) -> Result<(), String> {
+fn window_ready(
+    shared: tauri::State<'_, Arc<Shared>>,
+    name: String,
+    version: String,
+    close: CloseWords,
+) -> Result<(), String> {
+    *lock(&shared.close_words) = Some(close);
     if name != APP_NAME || version != VERSION {
         let message =
             format!("the window shows {name} {version}, but this is {APP_NAME} {VERSION}");
@@ -684,19 +743,20 @@ async fn start_output(
     order(&shared, Order::StartOutput(output_id)).await
 }
 
-/// 送出の最中に、配信先を1つ止める。
+/// 送出の最中に、配信先を1つ止める（画面では 1 秒の長押し）。
 #[tauri::command]
 async fn stop_output(
     shared: tauri::State<'_, Arc<Shared>>,
     output_id: String,
 ) -> Result<(), OrderError> {
+    // 送っている最後の配信先なら、取り込み・圧縮も止めて送出を終える（送出中は「すべて停止」を置かないため。#12）
+    let all = lock(&shared.status)
+        .as_ref()
+        .is_some_and(|st| screen::stop_what(st, &output_id) == screen::StopWhat::All);
+    if all {
+        return order(&shared, Order::StopAll).await;
+    }
     order(&shared, Order::StopOutput(output_id)).await
-}
-
-/// すべて止める。
-#[tauri::command]
-async fn stop_all(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), OrderError> {
-    order(&shared, Order::StopAll).await
 }
 
 /// 頼みを送出役に送る（見張りのスレッドの中で呼ぶ）。
@@ -852,7 +912,6 @@ fn main() {
             start_all,
             start_output,
             stop_output,
-            stop_all,
             venue,
             open_venue,
             new_venue,
@@ -874,6 +933,29 @@ fn main() {
             std::thread::spawn(move || watch_sender(shared));
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Livecarrier could not start its window");
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let shared = Arc::clone(&window.state::<Arc<Shared>>());
+                if must_ask_before_closing(&shared) {
+                    api.prevent_close();
+                    let w = window.clone();
+                    ask_before_closing(window.app_handle(), &shared, move || {
+                        let _ = w.close();
+                    });
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("Livecarrier could not start its window")
+        .run(|app, event| {
+            // macOS の「終了」など、窓を閉じずにアプリを終えるとき
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                let shared = Arc::clone(&app.state::<Arc<Shared>>());
+                if code.is_none() && must_ask_before_closing(&shared) {
+                    api.prevent_exit();
+                    let a = app.clone();
+                    ask_before_closing(app, &shared, move || a.exit(0));
+                }
+            }
+        });
 }

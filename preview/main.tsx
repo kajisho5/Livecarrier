@@ -112,7 +112,7 @@ function screen(top: Top, rows: Row[], o: Partial<Screen> = {}): Screen {
   return {
     venue: "Sample Venue A",
     top,
-    action: top.kind === "on_air" ? "stop_all" : top.kind === "ready" ? "start_all" : null,
+    action: top.kind === "on_air" ? "locked" : top.kind === "ready" ? "start_all" : null,
     input: INPUT,
     compress: NVENC,
     return_video: { kind: "from", label: "Example Live" },
@@ -319,6 +319,10 @@ if (sceneName in EDIT_SCENES) {
           ],
         }
       : null;
+  // 止めるが効いた配信先を残す（scripts/check_hold.mjs が読む）
+  const w = window as unknown as { stopped?: string[] };
+  w.stopped = [];
+  const pressed = (id: string) => w.stopped?.push(id);
   root.render(
     <StrictMode>
       <Board
@@ -328,7 +332,7 @@ if (sceneName in EDIT_SCENES) {
         ew={ew}
         notice={notice}
         opening={opening}
-        on={{ startAll: noop, stopAll: noop, start: noop, stop: noop, edit: noop, open: noop, make: noop }}
+        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop }}
       />
     </StrictMode>,
   );

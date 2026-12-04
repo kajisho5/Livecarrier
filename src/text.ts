@@ -44,10 +44,13 @@ export type Words = {
   topSmall(top: Top): string;
   topBig(top: Top): string;
   startAll: string;
-  stopAll: string;
   /** 送出中のスリープ防止の印の説明（held は読み上げ用、failed は画面にも出す）。 */
   awakeHeld: string;
   awakeFailed: string;
+  /** 送っている（または分からない）ときに窓を閉じる・終了するときの確かめ（#12）。 */
+  closeWhileSending: { title: string; message: string; close: string; keep: string };
+  /** 送出中に鍵を押したとき。 */
+  lockedNote: string;
   start(label: string): string;
   stop(label: string): string;
   out: string;
@@ -121,11 +124,17 @@ const EN: Words = {
       stopping: "Stopping",
     })[t.kind],
   startAll: "Start all",
-  stopAll: "Stop all",
   awakeHeld: "This PC will not sleep while sending",
   awakeFailed: "Sleep not blocked",
+  closeWhileSending: {
+    title: "Livecarrier may be sending",
+    message: "Closing this window does not stop sending. To stop, hold the stop button of each destination.",
+    close: "Close the window",
+    keep: "Keep it open",
+  },
+  lockedNote: "Settings are locked while sending. To stop, hold the stop button of each destination for 1 second.",
   start: (label) => `Start ${label}`,
-  stop: (label) => `Stop ${label}`,
+  stop: (label) => `Hold to stop ${label}`,
   out: "Out",
   outNote: "what you are sending",
   outFrame: "Picture is not shown here yet",
@@ -197,11 +206,17 @@ const JA: Words = {
       stopping: "止めています",
     })[t.kind],
   startAll: "すべて開始",
-  stopAll: "すべて停止",
   awakeHeld: "送出中はこのPCをスリープさせません",
   awakeFailed: "スリープを止められません",
+  closeWhileSending: {
+    title: "送出しているかもしれません",
+    message: "窓を閉じても送出は止まりません。止めるときは配信先ごとの停止を押し続けてください。",
+    close: "窓を閉じる",
+    keep: "閉じない",
+  },
+  lockedNote: "送出中は設定を変えられません。止めるときは配信先ごとの停止を1秒押し続けてください。",
   start: (label) => `${label} を開始`,
-  stop: (label) => `${label} を停止`,
+  stop: (label) => `${label} を停止（1秒押し続ける）`,
   out: "送出",
   outNote: "いま送っている映像",
   outFrame: "ここにはまだ映像を出していません",

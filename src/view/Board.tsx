@@ -39,7 +39,8 @@ export function rowCenters(n: number): number[] {
 
 export type Handlers = {
   startAll(): void;
-  stopAll(): void;
+  /** 送出中に鍵を押した（本番ロック。何も変えず、そう知らせる）。 */
+  locked(): void;
   start(id: string): void;
   stop(id: string): void;
   /** 現場を編集する（送っていないときだけ出す）。 */
@@ -80,7 +81,7 @@ export function Board({
         <AwakeMark awake={s.awake} held={words.awakeHeld} failed={words.awakeFailed} />
         {editable && <LockButton open={false} label={ew.editVenue} onPress={on.edit} />}
         {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
-        {s.action === "stop_all" && <PillButton label={words.stopAll} primary={false} onPress={on.stopAll} />}
+        {s.action === "locked" && <LockButton open={false} filled label={words.lockedNote} onPress={on.locked} />}
       </TopBar>
 
       <Caption y={OUT_Y - 17} left={words.out} right={words.outNote} />

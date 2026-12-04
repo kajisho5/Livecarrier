@@ -1,4 +1,5 @@
 // 線・印・押す物（DESIGN.md 5〜7章）。色と太さはテーマの値（src/index.css）だけを使う。
+import { useEffect, useRef, useState } from "react";
 import type { Line, Mark } from "../backend";
 
 /** 線の色・太さ・破線。 */
@@ -66,7 +67,10 @@ export function MarkGlyph({ mark, cx, cy }: { mark: Mark; cx: number; cy: number
   }
 }
 
-/** 丸い押す物（44px）。始めるは INK の地、止めるは輪郭だけ。 */
+/** 止めるのに押し続ける時間（設計書 7.5）。 */
+export const HOLD_MS = 1000;
+
+/** 丸い押す物（44px）。始めるは INK の地、止めるは輪郭だけ。止めるは 1 秒押し続けたときだけ効く（#12）。 */
 export function RoundButton({
   kind,
   label,
@@ -77,28 +81,95 @@ export function RoundButton({
   onPress: () => void;
 }) {
   const start = kind === "start";
+  const hold = useHold(onPress);
+  const R = 21;
+  const ring = 2 * Math.PI * R;
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
-      onClick={onPress}
+      onClick={start ? onPress : undefined}
+      {...(start ? {} : hold.handlers)}
       className={
-        "flex size-11 items-center justify-center rounded-full transition-transform duration-100 active:scale-[0.96] " +
+        "relative flex size-11 select-none items-center justify-center rounded-full transition-transform duration-100 active:scale-[0.96] " +
         (start ? "bg-ink" : "border-[1.5px] border-edge hover:bg-raised")
       }
+      style={start ? undefined : { touchAction: "none" }}
     >
       {start ? (
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
           <path d="M3 1.5v9l7.5-4.5z" fill="var(--color-panel)" />
         </svg>
       ) : (
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <rect x="1" y="1" width="8" height="8" rx="1" fill="var(--color-ink)" />
-        </svg>
+        <>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <rect x="1" y="1" width="8" height="8" rx="1" fill="var(--color-ink)" />
+          </svg>
+          {/* 押し続けているあいだ、縁が 1 秒で一周する */}
+          <svg className="pointer-events-none absolute -inset-[1.5px]" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+            <circle
+              cx="22"
+              cy="22"
+              r={R}
+              fill="none"
+              stroke="var(--color-ink)"
+              strokeWidth="2"
+              strokeDasharray={ring}
+              strokeDashoffset={hold.holding ? 0 : ring}
+              transform="rotate(-90 22 22)"
+              style={{ transition: hold.holding ? `stroke-dashoffset ${HOLD_MS}ms linear` : "none" }}
+            />
+          </svg>
+        </>
       )}
     </button>
   );
+}
+
+/** 押し続けて `HOLD_MS` たったら `done` を呼ぶ。途中で離す・外れる・取り消されたら何もしない。キーボードは Space か Enter を押し続ける。 */
+function useHold(done: () => void) {
+  const [holding, setHolding] = useState(false);
+  const timer = useRef<number | null>(null);
+  const begin = () => {
+    if (timer.current !== null) return;
+    setHolding(true);
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      setHolding(false);
+      done();
+    }, HOLD_MS);
+  };
+  const cancel = () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+    setHolding(false);
+  };
+  useEffect(() => cancel, []);
+  return {
+    holding,
+    handlers: {
+      onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        begin();
+      },
+      onPointerUp: cancel,
+      onPointerCancel: cancel,
+      onLostPointerCapture: cancel,
+      onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => {
+        if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+          e.preventDefault();
+          begin();
+        }
+      },
+      onKeyUp: (e: React.KeyboardEvent<HTMLButtonElement>) => {
+        if (e.key === " " || e.key === "Enter") cancel();
+      },
+      onBlur: cancel,
+      onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+    },
+  };
 }
 
 /** 横長の押す物（44px）。いちばん大事な操作だけ INK の地にする。 */
@@ -118,7 +189,19 @@ export function PillButton({ label, primary, onPress }: { label: string; primary
 }
 
 /** 鍵の丸い押す物（44px、輪郭だけ）。かかっていれば閉じた鍵、編集中は開いた鍵（見本 L6・L10）。 */
-export function LockButton({ open, label, onPress }: { open: boolean; label: string; onPress: () => void }) {
+export function LockButton({
+  open,
+  filled = false,
+  label,
+  onPress,
+}: {
+  open: boolean;
+  /** 送出中の本番ロック（見本 L1・L2）：INK の地に暗い鍵。 */
+  filled?: boolean;
+  label: string;
+  onPress: () => void;
+}) {
+  const fg = filled ? "var(--color-panel)" : "var(--color-ink)";
   return (
     <button
       type="button"
@@ -126,14 +209,17 @@ export function LockButton({ open, label, onPress }: { open: boolean; label: str
       title={label}
       aria-pressed={open}
       onClick={onPress}
-      className="flex size-11 shrink-0 items-center justify-center rounded-full border-[1.5px] border-edge transition-transform duration-100 hover:bg-raised active:scale-[0.96]"
+      className={
+        "flex size-11 shrink-0 items-center justify-center rounded-full transition-transform duration-100 active:scale-[0.96] " +
+        (filled ? "bg-ink" : "border-[1.5px] border-edge hover:bg-raised")
+      }
     >
       <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true">
-        <rect x="1.5" y="7" width="11" height="8" rx="1.5" fill="var(--color-ink)" />
+        <rect x="1.5" y="7" width="11" height="8" rx="1.5" fill={fg} />
         <path
           d={open ? "M4 7V4.6a3 3 0 0 1 5.8-1.1" : "M4 7V4.6a3 3 0 0 1 6 0V7"}
           fill="none"
-          stroke="var(--color-ink)"
+          stroke={fg}
           strokeWidth="1.8"
           strokeLinecap="round"
         />

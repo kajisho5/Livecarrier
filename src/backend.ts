@@ -12,8 +12,11 @@ export function appInfo(): Promise<AppInfo> {
 }
 
 /** 画面に描いた名前と、アプリから受け取ったバージョンをアプリに知らせる。 */
-export function windowReady(shownName: string, version: string): Promise<void> {
-  return invoke<void>("window_ready", { name: shownName, version });
+/** 送出中に窓を閉じる・終了するときに確かめる文（#12）。窓（Rust）が OS の確かめる窓に出す。 */
+export type CloseWords = { title: string; message: string; close: string; keep: string };
+
+export function windowReady(shownName: string, version: string, close: CloseWords): Promise<void> {
+  return invoke<void>("window_ready", { name: shownName, version, close });
 }
 
 export type Mark = "ok" | "look" | "retrying" | "stopped" | "not_yet";
@@ -75,7 +78,7 @@ export type ReturnView = { kind: "not_set" } | { kind: "from"; label: string };
 export type Screen = {
   venue: string | null;
   top: Top;
-  action: "start_all" | "stop_all" | null;
+  action: "start_all" | "locked" | null;
   input: InputView | null;
   compress: Compress;
   return_video: ReturnView | null;
@@ -99,10 +102,6 @@ export type OrderError =
 
 export function startAll(): Promise<void> {
   return invoke<void>("start_all");
-}
-
-export function stopAll(): Promise<void> {
-  return invoke<void>("stop_all");
 }
 
 export function startOutput(outputId: string): Promise<void> {
