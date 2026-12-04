@@ -428,7 +428,7 @@ docs             設計書、検証の記録、リリースノート
   - macOS：FFmpeg は見張り役（送出役の実行ファイルを `--guard` で起動したもの）を通して起動する。見張り役は、送出役が消えて標準入力が閉じたら FFmpeg に `q` を書き、3 秒で終わらなければ強制終了する。送出役は起動したとき、前の送出役が残した FFmpeg がないかを控えから探し、同梱の FFmpeg と同じ実行ファイルのときだけ止める
 - 送出役が落ちたら、窓が送出役を立ち上げ直す。送っていた途中なら、同じ現場ファイルでもう一度始めるよう頼み、途切れた時刻と秒数を記録に残す（`crates/core/src/link.rs`）
 - 配信キーは送出役が鍵の保管場所から読む。窓とのあいだでは渡さない。現場ファイルにはキーを書かない（6章）ので、窓が送る現場ファイルにもキーは入らない
-- 送出役は始める前に同梱の FFmpeg の指紋を `ffmpeg/PINNED.md` の値と照らす。違えば始めない
+- 送出役は始める前に同梱の FFmpeg の指紋を `ffmpeg/PINNED.md` の値と照らす。違えば始めない。Mac のアプリは組み立てのときに FFmpeg の署名が付け直されて指紋が変わるので、いまは始められない。照らし方は #53 で決める
 - 窓なしで送出役を操作する手段（コマンドなど）は作らない
 - スリープ防止は #12、閉じるときの確認は #12、記録の形は #13 で作る。それまでは、窓を閉じても送出役は送り続ける
 - 根拠：https://learn.microsoft.com/windows/win32/procthread/job-objects 、https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-createnamedpipea 、https://learn.microsoft.com/windows/win32/ipc/named-pipe-security-and-access-rights 、https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getnamedpipeserverprocessid （2026-12-04 確認）
