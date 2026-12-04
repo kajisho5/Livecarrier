@@ -132,7 +132,7 @@ case "$target" in
   windows-x86_64)
     objdump -p "$exe" | awk '/DLL Name:/ { print $3 }' | sort -f >"$rep/linked-libraries.txt"
     # Windows に最初から入っているものだけを許す
-    allowed='^(advapi32|bcrypt|crypt32|gdi32|kernel32|mf|mfplat|mfuuid|ncrypt|ole32|oleaut32|psapi|secur32|shell32|shlwapi|user32|ws2_32|api-ms-win-crt-[a-z0-9-]+)\.dll$'
+    allowed='^(advapi32|avicap32|bcrypt|crypt32|gdi32|kernel32|mf|mfplat|mfuuid|ncrypt|ole32|oleaut32|psapi|secur32|shell32|shlwapi|user32|ws2_32|wsock32|api-ms-win-crt-[a-z0-9-]+)\.dll$'
     extra="$(grep -Eiv "$allowed" "$rep/linked-libraries.txt" || true)"
     ;;
   macos-arm64)
@@ -156,7 +156,8 @@ else
 fi
 
 # ---- 指紋 ----
-(cd "$out" && sha256 "$(basename "$exe")") >"$out/SHA256SUMS.txt"
+# 書き方をOSに依らず「値  ファイル名」に揃える
+(cd "$out" && sha256 "$(basename "$exe")" | awk -v n="$(basename "$exe")" '{ print $1 "  " n }') >"$out/SHA256SUMS.txt"
 echo "SHA-256: $(cat "$out/SHA256SUMS.txt")"
 
 if [ "$bad" -ne 0 ]; then

@@ -1,8 +1,141 @@
 # 同梱する FFmpeg の固定
 
-まだ固定していない（最初の組み立ての結果を待っている）。
+Livecarrier に同梱する FFmpeg の記録。ここに書いたものだけを同梱する。
+変えるのは、検証を通した専用の変更だけ（`CLAUDE.md`、`docs/design.ja.md` 5章）。
+
+確認日：2026-12-04
+
+## 固定したもの
+
+| 項目 | 値 |
+|---|---|
+| FFmpeg のバージョン | 8.1.4 |
+| ライセンス | LGPL 2.1 以降（`--enable-gpl`、`--enable-nonfree`、`--enable-version3` は付けていない） |
+| 組み立てた場所 | GitHub Actions の workflow「FFmpeg」（`.github/workflows/ffmpeg.yml`） |
+| 固定した実行 | 実行番号 @@RUN_ID@@（https://github.com/kajisho5/Livecarrier/actions/runs/@@RUN_ID@@ ） |
+| そのときのコミット | @@RUN_SHA@@ |
+
+### 実行ファイルの指紋（SHA-256）
 
 | 対象 | ファイル | SHA-256 |
 |---|---|---|
-| windows-x86_64 | ffmpeg.exe | 未固定 |
-| macos-arm64 | ffmpeg | 未固定 |
+| windows-x86_64 | ffmpeg.exe | `48a5d0f9f8db5239f65f69f59911d3d85f53b5cac221d4018e45f35b9b79a7c9` |
+| macos-arm64 | ffmpeg | `42dfdcf4467ae20e63d2e88ccffcd149796264d3e04d8274f890b2fe0a7b9e40` |
+
+上の値は、固定した実行の成果物（`ffmpeg-windows-x86_64`、`ffmpeg-macos-arm64`）に入っている実行ファイルの値。
+workflow は組み立てるたびに、できた実行ファイルの値をこの表と比べる。違っていたら失敗で止まる（`ffmpeg/check-pinned.sh`）。
+
+### 同じものをもう一度作れるか
+
+@@REPRO@@
+
+## ソース
+
+| 項目 | 値 |
+|---|---|
+| 取得元 | https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz |
+| 署名 | https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz.asc |
+| ソースの SHA-256 | `8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac` |
+| 署名鍵 | https://ffmpeg.org/ffmpeg-devel.asc |
+| 署名鍵の指紋 | `FCF986EA15E6E293A5644F10B4322F04D67658D8` |
+
+- 8.1.4 が公式の一覧にあることを https://ffmpeg.org/download.html で確かめた（2026-12-04）。この日の一覧は、9.1（2026-11-20）、9.0.3、8.1.4（2026-11-30）、8.0.4、7.1.6、6.1.7、5.1.10、4.4.9。
+- 署名鍵の指紋は、同じページに載っている値と同じ。
+- workflow は組み立てのたびに、公式サイトからソースと署名を取り、次の2つを確かめる（`ffmpeg/fetch-source.sh`）。どちらかが合わなければ止まる。
+  - 署名が正しく、署名した鍵の指紋が上の値と同じ
+  - ソースの SHA-256 が上の値と同じ
+
+## 組み立ての設定
+
+入れるものを1つずつ指定している。自動で見つけて入れる動きは切ってある（`--disable-autodetect`）。指定した部品が入れられないときは、黙って外れずに失敗で止まる。
+
+### Windows（x86_64）
+
+```
+./configure --disable-autodetect --disable-iconv --disable-debug --disable-doc --disable-ffplay --disable-ffprobe --disable-shared --enable-static --pkg-config-flags=--static --enable-libsrt --arch=x86_64 --target-os=mingw32 --enable-schannel --enable-mediafoundation --enable-d3d11va --enable-dxva2 --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --extra-cflags=-I../deps/include --extra-ldflags=-static\ -Wl\,--no-insert-timestamp --extra-libs=-lstdc++
+```
+
+- 道具：MSYS2 の UCRT64（GCC）。バージョンは成果物の `reports/toolchain.txt` に残している
+- `-static`：ほかのファイルに頼らず動くようにする。頼っているのは Windows に最初から入っているものだけ（成果物の `reports/linked-libraries.txt`）
+- `--enable-d3d11va`、`--enable-dxva2`：h264_qsv と h264_amf が映像を GPU に渡すときに使う Windows の機能
+- `-Wl,--no-insert-timestamp`：実行ファイルに組み立てた時刻を入れない
+
+### macOS（arm64）
+
+```
+./configure --disable-autodetect --disable-iconv --disable-debug --disable-doc --disable-ffplay --disable-ffprobe --disable-shared --enable-static --pkg-config-flags=--static --enable-libsrt --arch=arm64 --enable-securetransport --enable-avfoundation --enable-videotoolbox --extra-cflags=-mmacosx-version-min=11.0 --extra-objcflags=-mmacosx-version-min=11.0 --extra-ldflags=-mmacosx-version-min=11.0
+```
+
+- 道具：GitHub Actions の `macos-15` に入っている Xcode（Apple clang）。バージョンは成果物の `reports/toolchain.txt` に残している
+- 動かせる一番古い macOS：11.0
+- 頼っているのは macOS に最初から入っているものだけ（成果物の `reports/linked-libraries.txt`）
+
+## 入っているもの
+
+workflow が実行ファイルを実際に動かして確かめている（`ffmpeg/check-build.sh`）。1つでも欠けると失敗で止まる。
+
+| 種類 | Windows | macOS |
+|---|---|---|
+| 映像の圧縮 | h264_nvenc、h264_qsv、h264_amf、h264_mf | h264_videotoolbox |
+| 音声の圧縮 | aac（FFmpeg 内蔵） | aac（FFmpeg 内蔵） |
+| 入力の機器 | dshow、lavfi | avfoundation、lavfi |
+| 送る方式 | rtmp、rtmps、srt、https、tls | rtmp、rtmps、srt、https、tls |
+| RTMPS・HTTPS の暗号（TLS） | Windows 標準（schannel） | macOS 標準（securetransport） |
+| 出力の形式 | flv、hls、mpegts | flv、hls、mpegts |
+| 入力の形式（戻りの映像） | hls、flv | hls、flv |
+| テスト信号・判定の部品 | testsrc2、sine、blackdetect、freezedetect、silencedetect | 同じ |
+
+入れていないもの：x264、x265 など GPL の部品。ffplay、ffprobe。説明書。
+
+ここで確かめたのは「部品が入っていること」まで。そのPCで実際に圧縮できるかは、GPU とドライバーによる（イシュー #3、#19）。
+
+## 一緒に組み立てた部品
+
+どれも公式の置き場から、固定したタグを取っている。取ったあとで、中身が固定したコミットと同じことを確かめる（`ffmpeg/build.sh`）。固定の値は `ffmpeg/versions.env`。
+
+| 部品 | 使い道 | タグ | コミット | ライセンス | 対象 |
+|---|---|---|---|---|---|
+| libsrt | SRT | v1.5.7 | `899348d8318eb9a3c5a5b6ec43c4a1114288773a` | MPL-2.0 | 両方 |
+| libvpl | h264_qsv | v2.17.0 | `d77f9195cf495b937631607333288fd917ae8939` | MIT | Windows |
+| nv-codec-headers | h264_nvenc（ヘッダーだけ） | n12.1.14.0 | `1889e62e2d35ff7aa9baca2bceb14f053785e6f1` | MIT | Windows |
+| AMF | h264_amf（ヘッダーだけ） | v1.5.0 | `afed28d37aca1938da2eedc50599bb3535a987ec` | MIT | Windows |
+
+- 置き場：https://github.com/Haivision/srt 、https://github.com/intel/libvpl 、https://github.com/FFmpeg/nv-codec-headers 、https://github.com/GPUOpen-LibrariesAndSDKs/AMF
+- ライセンスの文は、成果物の `licenses/` に入れている
+- nv-codec-headers を n12.1.14.0 にした理由：ヘッダーが新しいほど、新しい NVIDIA のドライバーが必要になる。FFmpeg 8.1.4 の `configure` が最初に探す範囲（12.1.14.0 以上）のうち、一番古いものを選んだ。このタグの README には、Windows のドライバーは 531.61 以降が必要と書かれている
+- AMF を v1.5.0 にした理由：FFmpeg 8.1.4 の `configure` が求めるのは 1.4.36 以上。ただし v1.4.36 のヘッダー（`components/DisplayCapture.h`）は C として読めず、FFmpeg 8.1.4 の組み立てが止まる（実際に止まった）。組み立てが通る一番古いタグが v1.5.0
+- Windows の実行ファイルには、GCC と MinGW-w64 の土台（libstdc++、libgcc、winpthreads、MinGW-w64 の実行時の部品）も一緒にまとめてある。libvpl と libsrt が C++ で書かれているため
+
+### 手直し
+
+- `ffmpeg/patches/libvpl-mingw-wcscpy_s.patch`（libvpl、1行）：古い Visual C++ 向けの置き換え（`wcscpy_s` を別の関数に読み替える）が、Visual C++ ではない GCC でも働いてしまい、MinGW-w64 のヘッダーとぶつかって組み立てが止まる。Visual C++ のときだけ働くように条件を直した。動きは変えていない
+
+## libsrt（SRT）を LGPL のビルドに入れてよいか
+
+結論：libsrt そのものは入れてよい。根拠は次のとおり。
+
+- FFmpeg の公式の法務ページ（https://ffmpeg.org/legal.html ）には、libsrt についての記載がない（2026-12-04 に確認）。このページが求めているのは、`--enable-gpl` と `--enable-nonfree` を付けないことと、GPL の部品（例として libx264）を使わないこと
+- FFmpeg 8.1.4 のソースに入っている `LICENSE.md`（https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/LICENSE.md ）は、GPL が必要な部品、LGPL 3 への切り替えが必要な部品、配れなくなる部品を挙げている。libsrt はどれにも入っていない
+- 同じソースの `configure` でも、libsrt は GPL・nonfree・version3 のどの一覧にも入っていない（ふつうの外部の部品の一覧にある）。`--enable-libsrt` だけで組み立てた実行ファイルの `-L` の表示は LGPL 2.1 以降のまま（成果物の `reports/license.txt`）
+- libsrt のライセンスは MPL-2.0（https://github.com/Haivision/srt/blob/v1.5.7/LICENSE ）。「二次ライセンスと両立しない」という但し書き（Exhibit B）は付いていない
+- MPL-2.0 の本文（https://www.mozilla.org/en-US/MPL/2.0/ ）は、1.12 で LGPL 2.1 以降を二次ライセンスに挙げ、3.3 で二次ライセンスの作品と1つにまとめて配ることを認めている。Mozilla の説明（https://www.mozilla.org/en-US/MPL/2.0/FAQ/ ）の Q14 も、(L)GPL の作品と組み合わせられると書いている
+
+守ること：MPL-2.0 は、libsrt のソースを入手できるようにすることを求める。配るときに、上のタグのソースの場所を示す（イシュー #20）。
+
+### SRT の暗号（合言葉つきの SRT）は入っていない
+
+libsrt は、合言葉つきの SRT（暗号化）のために暗号の部品を別に必要とする。選べるのは OpenSSL、GnuTLS、mbedTLS、Botan。
+
+- OpenSSL 3 と mbedTLS は Apache License 2.0。FFmpeg の `LICENSE.md` は、Apache License 2.0 は LGPL 2.1 と両立せず、組み合わせるには `--enable-version3`（LGPL 3 への切り替え）が必要と書いている
+- 設計書（5.2）は LGPL 2.1 以降のまま使うと決めている。合言葉つきの SRT を使うかどうかは設計書に書かれていない
+
+そのため、暗号の部品を入れずに libsrt を組み立てた（`ENABLE_ENCRYPTION=OFF`）。SRT で送ること・受けることはできる。合言葉（passphrase）を付けた SRT はできない。
+合言葉つきの SRT が必要かどうか、必要ならどの方法にするかは、イシュー #1 に質問として書いた。
+
+## 分かっていること・まだ決めていないこと
+
+- 成果物の保存は 90 日まで（GitHub Actions の上限）。アプリに同梱するときに実行ファイルをどこから取るか、長く置く場所をどうするかは決めていない（土台のイシュー #4、FFmpeg の起動のイシュー #8 で決める）
+- macOS の実行ファイルに署名を付け直すと、SHA-256 は変わる。配るときの署名（kajisho5/runway）のあとで、起動時の照合に使う値をどう決めるかは決めていない（イシュー #20）
+- macOS の TLS（securetransport）は、Apple が「非推奨」としている機能を使っている。組み立てのときに警告が出る。macOS 15 の環境では組み立てられ、一覧にも出ている
+- 配るときに必要なもの（FFmpeg のソース、この設定の文書、ライセンスの表示）のうち、ソースは成果物 `ffmpeg-source`、設定は成果物の `configure-line.txt`、ライセンスの文は成果物の `licenses/` にある。配布物への入れ方はイシュー #20
+- 実際の配信先へ送れるか、GPU で圧縮できるかは、ここでは確かめていない（イシュー #2、#3、#19）
