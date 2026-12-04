@@ -121,6 +121,22 @@ const OK_CHECKS: Check[] = [
 ];
 
 /** 点検の1項目だけを差し替える（0 取り込み、1 キー、2 圧縮、3 FFmpeg）。 */
+/** Livecanary の行（#22）。文は Livecanary の規則の題（架空の例）。 */
+const CANARY: Record<string, Check> = {
+  clear: { mark: "ok", say: { kind: "canary_clear" } },
+  look: { mark: "look", say: { kind: "canary_findings", count: 2, first: { en: "USB power saving is on", ja: "USBの省電力が有効です" } } },
+  alert: { mark: "alert", say: { kind: "canary_findings", count: 1, first: { en: "Delta Capture 4K dropped out", ja: "Delta Capture 4K が外れました" } } },
+  old: { mark: "unknown", say: { kind: "canary_unknown", why: { kind: "old", minutes: 14 } } },
+  long: {
+    mark: "alert",
+    say: {
+      kind: "canary_findings",
+      count: 12,
+      first: { en: "The graphics driver is older than the one tested with this capture device and may drop frames", ja: "グラフィックのドライバーが、このキャプチャ機器で確かめたものより古く、コマを落とすことがあります" },
+    },
+  },
+};
+
 function checksWith(at: number, c: Check): Check[] {
   return OK_CHECKS.map((x, i) => (i === at ? c : x));
 }
@@ -147,7 +163,8 @@ function screen(top: Top, rows: Row[], o: Partial<Screen> = {}): Screen {
 /** 中核と同じく、キーのほかの点検が通っていなければ、配信先の「開始」を出さない。 */
 function withChecks(s: Screen): Screen {
   const keyKinds = ["keys_saved", "key_missing", "key_unknown", "no_outputs"];
-  const othersOk = s.checks.filter((c) => !keyKinds.includes(c.say.kind)).every((c) => c.mark === "ok");
+  // Livecanary の行（#22）は知らせるだけで、開始は止めない
+  const othersOk = s.checks.filter((c) => !keyKinds.includes(c.say.kind) && !c.say.kind.startsWith("canary_")).every((c) => c.mark === "ok");
   return othersOk ? s : { ...s, rows: s.rows.map((r) => (r.button === "start" ? { ...r, button: null } : r)) };
 }
 
@@ -196,6 +213,20 @@ const SCENES: Record<string, () => Screen> = {
   ffmpeg_mismatch: () =>
     screen({ kind: "not_ready" }, FOUR(["ready", "ready", "ready", "ready"]), {
       checks: checksWith(3, { mark: "look", say: { kind: "ffmpeg_problem", refusal: { kind: "ffmpeg_mismatch" } } }),
+    }),
+  canary_clear: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, CANARY.clear] }),
+  canary_look: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, CANARY.look] }),
+  canary_alert: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, CANARY.alert] }),
+  canary_unknown: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, CANARY.old] }),
+  canary_worst: () =>
+    screen({ kind: "not_ready" }, FOUR(["ready", "missing", "unknown_key", "ready"]), {
+      checks: [
+        { mark: "look", say: { kind: "video_missing", name: "Delta Capture 4K Pro Max Ultra HDMI 2.1 (Port 3) とても長い機器の名前" } },
+        { mark: "look", say: { kind: "key_missing", label: "Example Live メイン配信 長い名前の配信先 その2" } },
+        { mark: "unknown", say: { kind: "compressor", compress: { kind: "unknown" } } },
+        { mark: "look", say: { kind: "ffmpeg_problem", refusal: { kind: "ffmpeg_mismatch" } } },
+        CANARY.long,
+      ],
     }),
   checks_worst: () =>
     screen({ kind: "not_ready" }, FOUR(["ready", "missing", "unknown_key", "ready"]), {

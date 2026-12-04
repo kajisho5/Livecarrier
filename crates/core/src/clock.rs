@@ -54,6 +54,18 @@ fn jst_days(ms: u64) -> (u64, u64) {
     (secs / 86_400, secs % 86_400)
 }
 
+/// 年・月・日を 1970-01-01 からの日数にする（グレゴリオ暦）。[`civil_from_days`] の逆。
+/// http://howardhinnant.github.io/date_algorithms.html の days_from_civil。
+pub(crate) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = i64::from(m);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// 1970-01-01 からの日数を、年・月・日にする（グレゴリオ暦）。
 /// http://howardhinnant.github.io/date_algorithms.html の civil_from_days。
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -95,6 +107,14 @@ mod tests {
         assert_eq!(jst_hm(1_796_344_860_000), "9:41");
         // 2026-12-04T12:05:30Z は 21:05
         assert_eq!(jst_hm(1_796_385_930_000), "21:05");
+    }
+
+    #[test]
+    fn days_round_trip() {
+        for z in [-800_000i64, -1, 0, 1, 19_000, 20_791, 2_000_000] {
+            let (y, m, d) = civil_from_days(z);
+            assert_eq!(days_from_civil(y, m, d), z);
+        }
     }
 
     #[test]

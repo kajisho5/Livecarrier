@@ -1,6 +1,6 @@
 // 現場ファイルを開く・作る・直す画面の言葉（見本 L9・L10・L6）。英語は見本の文言のまま。
 // 状態の判断はしない（中核が決めたものを言葉に直すだけ）。値（URL やキー）は文に入れない。
-import type { Check, EditError, KeyAnswer, OpenResult, Problem, Slot } from "./backend";
+import type { CanaryWhy, Check, EditError, KeyAnswer, OpenResult, Problem, Slot } from "./backend";
 import type { Lang } from "./text";
 
 export type EditWords = {
@@ -229,6 +229,15 @@ const EN: EditWords = {
         return `FFmpeg ${s.version} verified.`;
       case "ffmpeg_checking":
         return "Checking FFmpeg.";
+      case "canary_clear":
+        return "Livecanary: nothing to look at";
+      case "canary_findings": {
+        const what = c.mark === "alert" ? (s.count === 1 ? "1 problem" : `${s.count} problems`) : `${s.count} to look at`;
+        if (s.first === null) return c.mark === "alert" ? "Livecanary: a problem. See Livecanary" : "Livecanary: something to look at. See Livecanary";
+        return `Livecanary: ${what}. ${s.first.en}`;
+      }
+      case "canary_unknown":
+        return `Livecanary: can't tell. ${CANARY_WHY_EN(s.why)}`;
       case "ffmpeg_problem":
         return FFMPEG_PROBLEM_EN[s.refusal.kind] ?? "FFmpeg cannot be used.";
       case "compressor":
@@ -387,6 +396,15 @@ const JA: EditWords = {
         return `FFmpeg ${s.version} を確かめました。`;
       case "ffmpeg_checking":
         return "FFmpeg を確かめています。";
+      case "canary_clear":
+        return "Livecanary：見てほしい点なし";
+      case "canary_findings": {
+        const what = c.mark === "alert" ? "異常" : "見てほしい点";
+        if (s.first === null) return `Livecanary：${what}あり。詳しくは Livecanary で`;
+        return `Livecanary：${what} ${s.count} 件。${s.first.ja}`;
+      }
+      case "canary_unknown":
+        return `Livecanary：分からない（${CANARY_WHY_JA(s.why)}）`;
       case "ffmpeg_problem":
         return FFMPEG_PROBLEM_JA[s.refusal.kind] ?? "FFmpeg を使えません。";
       case "compressor":
@@ -457,3 +475,38 @@ const JA: EditWords = {
 };
 
 export const EDIT_WORDS: Record<Lang, EditWords> = { en: EN, ja: JA };
+
+/** Livecanary の結果が分からない理由（#22）。 */
+function CANARY_WHY_EN(w: CanaryWhy): string {
+  switch (w.kind) {
+    case "not_judged":
+      return "Some checks could not be judged";
+    case "format":
+      return `Result format ${w.format} is not known`;
+    case "broken":
+      return "The result file is broken";
+    case "unreadable":
+      return "The result file could not be read";
+    case "old":
+      return `The result is ${w.minutes} min old`;
+    case "ahead":
+      return "The result is dated ahead of this PC's clock";
+  }
+}
+
+function CANARY_WHY_JA(w: CanaryWhy): string {
+  switch (w.kind) {
+    case "not_judged":
+      return "判断できない項目があります";
+    case "format":
+      return `結果の形 ${w.format} を読めません`;
+    case "broken":
+      return "結果のファイルが壊れています";
+    case "unreadable":
+      return "結果のファイルを読めません";
+    case "old":
+      return `結果が ${w.minutes} 分前のものです`;
+    case "ahead":
+      return "結果の時刻がこの PC の時計より先です";
+  }
+}

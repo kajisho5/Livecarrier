@@ -190,9 +190,21 @@ export type Say =
   | { kind: "no_outputs" }
   | { kind: "ffmpeg_verified"; version: string }
   | { kind: "ffmpeg_checking" }
-  | { kind: "ffmpeg_problem"; refusal: { kind: string } };
+  | { kind: "ffmpeg_problem"; refusal: { kind: string } }
+  | { kind: "canary_clear" }
+  | { kind: "canary_findings"; count: number; first: { en: string; ja: string } | null }
+  | { kind: "canary_unknown"; why: CanaryWhy };
 
-export type Check = { mark: "ok" | "look" | "unknown"; say: Say };
+/** Livecanary の結果が分からない理由（#22、`crates/core/src/canary.rs`）。 */
+export type CanaryWhy =
+  | { kind: "not_judged" }
+  | { kind: "format"; format: number }
+  | { kind: "broken" }
+  | { kind: "unreadable" }
+  | { kind: "old"; minutes: number }
+  | { kind: "ahead" };
+
+export type Check = { mark: "ok" | "look" | "unknown" | "alert"; say: Say };
 
 export type InputEdit = { video_choices: Choices; audio_choices: Choices; pictures: Picture[]; checks: Check[] };
 

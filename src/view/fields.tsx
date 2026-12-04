@@ -260,9 +260,10 @@ export function KeyField({
 }
 
 /** 入力の欄の下の確認1行。印の形と文で示し、確かめられたものには色を付けない。 */
-export function CheckLine({ mark, text }: { mark: "ok" | "look" | "unknown"; text: string }) {
+export function CheckLine({ mark, text, tight = false }: { mark: "ok" | "look" | "unknown" | "alert"; text: string; tight?: boolean }) {
+  const color = mark === "look" ? "var(--color-amber)" : mark === "alert" ? "var(--color-red)" : undefined;
   return (
-    <div className="flex h-8 items-center gap-3 text-[15px]" style={{ color: mark === "look" ? "var(--color-amber)" : undefined }}>
+    <div className={"flex items-center gap-3 text-[15px] " + (tight ? "h-6" : "h-8")} style={{ color }}>
       <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
         {mark === "ok" && (
           <>
@@ -275,6 +276,12 @@ export function CheckLine({ mark, text }: { mark: "ok" | "look" | "unknown"; tex
             <circle cx="10" cy="10" r="9" fill="var(--color-amber)" />
             <path d="M10 5.5v5.5" stroke="var(--color-on-amber)" strokeWidth="2" strokeLinecap="round" />
             <circle cx="10" cy="14.2" r="1.2" fill="var(--color-on-amber)" />
+          </>
+        )}
+        {mark === "alert" && (
+          <>
+            <circle cx="10" cy="10" r="9" fill="var(--color-red)" />
+            <path d="M6.6 6.6 13.4 13.4M13.4 6.6 6.6 13.4" stroke="var(--color-on-red)" strokeWidth="2" strokeLinecap="round" />
           </>
         )}
         {mark === "unknown" && (
