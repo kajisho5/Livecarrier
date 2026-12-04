@@ -201,6 +201,10 @@ jobs:
       - name: Build the sender and the window stand-in
         # test-keys：試験用の配信キーを環境変数から読む。この確認のためだけに付け、アプリには付けない
         run: cargo build --release -p livecarrier-sender --features test-keys --bins --examples
+      - name: Stop saving a venue file midway
+        # #47：保存の途中の4か所で処理を落としても、元の現場ファイルは前の中身か新しい中身のどちらかで、読める。
+        # 鍵の保管場所を使う試験はここでは動かさない（下の手順で本物の送出役を使って確かめる）
+        run: cargo test --release -p livecarrier-sender --lib save::
       - name: Put FFmpeg beside the sender
         env:
           EXT: ${{ matrix.ext }}

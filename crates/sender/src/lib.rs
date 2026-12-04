@@ -6,12 +6,14 @@
 //! - 判断はすべて中核（`livecarrier-core`）を呼ぶ
 //! - 窓なしで操作する手段（コマンドなど）は持たない。頼みは窓からの同じ PC の中の通信だけで受ける
 //! - 配信キーの保存・読み出し・削除は送出役だけが行う（[`keys`]、#10）。窓は保存するときだけキーを渡し、送出役は窓へ返さない
+//! - 現場ファイルの保存（[`save`]、#47）は窓が使う。途中で落ちても前の中身か新しい中身のどちらかが残る
 //! - 機器の一覧（[`devices`]）と圧縮の部品を選ぶこと（[`encoders`]）は窓が使う。送出役の処理の中では動かさない（#9・#11）
 
 pub mod client;
 pub mod devices;
 pub mod encoders;
 pub mod paths;
+pub mod save;
 pub mod transport;
 
 mod child;

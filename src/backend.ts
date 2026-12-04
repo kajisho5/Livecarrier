@@ -154,7 +154,12 @@ export type EditError =
   | { kind: "not_idle"; why: { kind: string } }
   | { kind: "name_has_keys" }
   | { kind: "keys"; problem: string | null }
-  | { kind: "no_sender" };
+  | { kind: "no_sender" }
+  | { kind: "not_saved" }
+  | { kind: "no_venue" };
+
+/** 新しい現場を作った結果。保存する場所を選ばずに閉じたら cancelled。 */
+export type Made = { kind: "made" } | { kind: "cancelled" };
 
 export type Choices = { state: "checking" } | { state: "known"; names: string[] } | { state: "unknown"; names: string[] };
 
@@ -192,8 +197,8 @@ export function openVenue(): Promise<OpenResult> {
   return invoke<OpenResult>("open_venue");
 }
 
-export function newVenue(name: string): Promise<void> {
-  return invoke<void>("new_venue", { name });
+export function newVenue(name: string): Promise<Made> {
+  return invoke<Made>("new_venue", { name });
 }
 
 export function setVenue(text: string): Promise<void> {
