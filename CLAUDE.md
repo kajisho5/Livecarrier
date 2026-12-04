@@ -26,6 +26,19 @@
 - 日本語の文（画面の文言、説明書、設計書）を書いたり直したりしたら、yomiyasu（https://github.com/nanaism/yomiyasu ）の手順で見直す。意味・条件・言い切りの強さは変えない
 - git のコミットの作者メールは `info@seventh-well.com`
 
+## 見た目の仕上げ
+
+`.claude/skills/` に、画面と LP の動き・崩れ・ずれを見直すスキルを入れてある（emilkowalski/skills の写し。元とライセンスは `.claude/skills/README.md`）。
+
+- 窓の中身（`src`）や LP を作ったり直したりしたら、出す前に次で見直す
+  - 動きがあれば `review-animations`。要らない動きは `remove-animations` で減らす
+  - いちばん悪いデータで崩れないかを `break-ui` で試す（架空の名前を使う）
+  - LP は `fix-layout-shift` で読み込み中のずれを、`mobile-native` で iPhone での見え方を確かめる
+- スキルの助言と `DESIGN.md`・画面の見本が食い違ったら、`DESIGN.md` と見本に従う。たとえば飾りの影は付けず、正常なときは色を出さない
+- `DESIGN.md` は Livecanary・Livenest と同じ内容にしている。`learn-taste` などで決まりを足すときは、3つのリポジトリをそろえて直す
+- `pick-ui-library` や `animate` が勧める部品集を足すのも、ほかの依存と同じ扱いにする。設計書に書いてから足す
+- `fix-layout-shift` の測定の道具（playwright-core）は `package.json` に足さない。リポジトリの外で動かす
+
 ## つくり（予定）
 
 - `crates/core`：現場ファイル、FFmpeg に渡す行の組み立て、進み具合の読み取り、状態の移り変わり、つなぎ直しの決まり、伏せ字。OSに依らずテストできる。判断はすべてここ
