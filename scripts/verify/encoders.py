@@ -382,7 +382,11 @@ def summary_soak(r: dict) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # Windows では、出力先がファイルやパイプだと既定の文字コードが cp1252 などになり、
+    # 日本語を書けずに止まる。このスクリプトの出力は UTF-8 に決める
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    ap =argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="mode", required=True)
     for name in ("probe", "soak"):
         s = sub.add_parser(name)
