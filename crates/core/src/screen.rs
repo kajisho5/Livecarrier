@@ -474,7 +474,7 @@ fn return_view(p: &Profile) -> ReturnView {
 }
 
 /// コマの速さを、小数第2位までの短い形にする（`60000/1001` → `59.94`、`30` → `30`）。
-fn fps_text(num: u32, den: u32) -> String {
+pub(crate) fn fps_text(num: u32, den: u32) -> String {
     let hundredths = (u64::from(num) * 100 + u64::from(den) / 2) / u64::from(den);
     let (whole, frac) = (hundredths / 100, hundredths % 100);
     match frac {

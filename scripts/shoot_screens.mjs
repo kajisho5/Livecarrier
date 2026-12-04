@@ -17,14 +17,17 @@ const SHOTS = [
   ["stopped", "en"], ["stopped", "ja"], ["capture_restarting", "en"], ["not_ready", "en"], ["not_ready", "ja"],
   ["no_compressor", "ja"], ["no_return", "ja"], ["test_signal", "en"], ["stopping", "en"], ["unknown", "ja"],
   ["no_venue", "en"], ["worst", "en"], ["worst", "ja"], ["L3", "ja"],
+  ["no_venue", "ja"], ["no_venue", "en", "opening=1"], ["no_venue", "ja", "opening=1"],
+  ["L10", "en"], ["L10", "ja"], ["L10_missing", "en"], ["L10_missing", "ja"], ["L10_test", "en"],
+  ["L6", "en"], ["L6", "ja"], ["L6_problems", "en"], ["L6_problems", "ja"], ["L6_worst", "en"], ["L6_worst", "ja"],
 ];
 
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 760 }, deviceScaleFactor: 1 });
 let problems = 0;
-for (const [scene, lang] of SHOTS) {
-  await page.goto(`${base}?scene=${scene}&lang=${lang}`);
+for (const [scene, lang, extra] of SHOTS) {
+  await page.goto(`${base}?scene=${scene}&lang=${lang}${extra ? `&${extra}` : ""}`);
   await page.evaluate(() => document.fonts.ready);
   const found = await page.evaluate(() => {
     const els = [...document.querySelectorAll("#root *")].filter((e) => e.children.length === 0 && e.textContent.trim() !== "");
@@ -32,7 +35,19 @@ for (const [scene, lang] of SHOTS) {
       .filter((e) => getComputedStyle(e).textOverflow !== "ellipsis" && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1))
       .filter((e) => getComputedStyle(e).display !== "inline")
       .map((e) => `spill: ${e.textContent.slice(0, 40)}`);
-    const boxes = els.map((e) => ({ t: e.textContent.slice(0, 30), r: e.getBoundingClientRect() })).filter((b) => b.r.width > 0);
+    // 中身をはみ出させない（スクロールする）親の外にあるものは見えないので、見える部分だけを比べる
+    const visible = (e) => {
+      let r = e.getBoundingClientRect();
+      let box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      for (let p = e.parentElement; p !== null; p = p.parentElement) {
+        const st = getComputedStyle(p);
+        if (st.overflowX === "visible" && st.overflowY === "visible") continue;
+        const c = p.getBoundingClientRect();
+        box = { left: Math.max(box.left, c.left), top: Math.max(box.top, c.top), right: Math.min(box.right, c.right), bottom: Math.min(box.bottom, c.bottom) };
+      }
+      return { ...box, width: box.right - box.left, height: box.bottom - box.top };
+    };
+    const boxes = els.map((e) => ({ t: e.textContent.slice(0, 30), r: visible(e) })).filter((b) => b.r.width > 0 && b.r.height > 0);
     const overlap = [];
     for (let i = 0; i < boxes.length; i++)
       for (let j = i + 1; j < boxes.length; j++) {
@@ -44,7 +59,7 @@ for (const [scene, lang] of SHOTS) {
     return [...spill, ...overlap, ...outside];
   });
   problems += found.length;
-  const file = join(out, `${scene}-${lang}.png`);
+  const file = join(out, `${scene}-${lang}${extra ? "-" + extra.replace(/=.*/, "") : ""}.png`);
   await page.screenshot({ path: file });
   console.log(`${file}${found.length ? "\n  " + found.join("\n  ") : ""}`);
 }

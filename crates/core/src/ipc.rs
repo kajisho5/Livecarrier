@@ -12,7 +12,7 @@ use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -56,6 +56,12 @@ pub enum Request {
         profile_name: String,
         key_ref: String,
     },
+    /// 現場の名前を変えたので、配信キーを新しい名前の下へ移す（#11）。キーは窓を通らない。
+    MoveKey {
+        from_profile: String,
+        to_profile: String,
+        key_ref: String,
+    },
 }
 
 /// 送出役から窓への答え。
@@ -85,8 +91,22 @@ pub enum Response {
     KeyDeleted { existed: bool },
     /// 配信キーが入っているか。
     KeyState { present: bool },
+    /// 配信キーを移す頼みの結果。
+    KeyMoved { result: Moved },
     /// 鍵の保管場所を使えなかった。
     KeyFailed { problem: KeyProblem },
+}
+
+/// 配信キーを移した結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Moved {
+    /// 移した。
+    Moved,
+    /// 古い名前の下に入っていなかったので、何もしていない。
+    NoKey,
+    /// 新しい名前の下にもう入っていたので、何もしていない（ほかの現場のキーを上書きしない）。
+    AlreadyThere,
 }
 
 /// 鍵の保管場所を使えなかった理由。OS の文や値（キー）は入れない。

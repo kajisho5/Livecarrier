@@ -9,7 +9,7 @@
 //! - macOS は署名したアプリの keychain（ログインのキーチェーン）を使う。
 //!   書いたアプリ（送出役）だけが、確かめなしに読める
 
-use livecarrier_core::ipc::{KeyProblem, Request, Response};
+use livecarrier_core::ipc::{KeyProblem, Moved, Request, Response};
 use livecarrier_core::keys::{account, SERVICE};
 use livecarrier_core::redact::StreamKey;
 
@@ -166,6 +166,36 @@ pub fn answer(source: &dyn KeySource, request: Request) -> Result<Response, Requ
             },
             Err(problem) => failed("read", &key_ref, problem),
         },
+        Request::MoveKey {
+            from_profile,
+            to_profile,
+            key_ref,
+        } => match (
+            source.read(&from_profile, &key_ref),
+            source.read(&to_profile, &key_ref),
+        ) {
+            (Ok(None), Ok(_)) => Response::KeyMoved {
+                result: Moved::NoKey,
+            },
+            // 新しい名前の下にあるのは、ほかの現場のキー。上書きしない
+            (Ok(Some(_)), Ok(Some(_))) => Response::KeyMoved {
+                result: Moved::AlreadyThere,
+            },
+            // 新しい名前に保存できてから、古い名前のものを消す（途中で失敗してもキーを失わない）
+            (Ok(Some(key)), Ok(None)) => match source.save(&to_profile, &key_ref, &key) {
+                Ok(()) => match source.delete(&from_profile, &key_ref) {
+                    Ok(_) => {
+                        log(format_args!("moved the stream key {key_ref}"));
+                        Response::KeyMoved {
+                            result: Moved::Moved,
+                        }
+                    }
+                    Err(problem) => failed("delete the old", &key_ref, problem),
+                },
+                Err(problem) => failed("save the moved", &key_ref, problem),
+            },
+            (Err(problem), _) | (_, Err(problem)) => failed("read", &key_ref, problem),
+        },
         other => return Err(other),
     };
     Ok(response)
@@ -270,5 +300,58 @@ mod tests {
             KeyProblem::KeyTooLong
         );
         assert_eq!(problem(E::NoDefaultStore), KeyProblem::StoreFailed);
+    }
+
+    #[test]
+    fn a_key_moves_to_the_new_venue_name_without_passing_through_the_window() {
+        let s = mock();
+        s.save("サンプル会場A", "main", &key("example-key-0001"))
+            .unwrap();
+        let mv = |from: &str, to: &str| Request::MoveKey {
+            from_profile: from.into(),
+            to_profile: to.into(),
+            key_ref: "main".into(),
+        };
+        let r = answer(&s, mv("サンプル会場A", "サンプル会場A 夜の部")).unwrap();
+        assert_eq!(
+            r,
+            Response::KeyMoved {
+                result: Moved::Moved
+            }
+        );
+        assert_eq!(s.read("サンプル会場A", "main"), Ok(None));
+        assert_eq!(
+            s.read("サンプル会場A 夜の部", "main"),
+            Ok(Some(key("example-key-0001")))
+        );
+        // 入っていなければ何もしない
+        let r = answer(&s, mv("サンプル会場A", "サンプル会場B")).unwrap();
+        assert_eq!(
+            r,
+            Response::KeyMoved {
+                result: Moved::NoKey
+            }
+        );
+        assert_eq!(s.read("サンプル会場B", "main"), Ok(None));
+        // 新しい名前の下にほかの現場のキーがあれば、どちらも動かさない
+        s.save("サンプル会場B", "main", &key("example-key-0002"))
+            .unwrap();
+        let r = answer(&s, mv("サンプル会場A 夜の部", "サンプル会場B")).unwrap();
+        assert_eq!(
+            r,
+            Response::KeyMoved {
+                result: Moved::AlreadyThere
+            }
+        );
+        assert_eq!(
+            s.read("サンプル会場B", "main"),
+            Ok(Some(key("example-key-0002")))
+        );
+        assert_eq!(
+            s.read("サンプル会場A 夜の部", "main"),
+            Ok(Some(key("example-key-0001")))
+        );
+        // キーは答えに入らない
+        assert!(!format!("{r:?}").contains("example-key"));
     }
 }

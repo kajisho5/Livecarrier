@@ -2,8 +2,8 @@
 
 use livecarrier_core::args::{Os, VideoEncoder};
 use livecarrier_core::ipc::{
-    decode, encode, CaptureView, DestinationView, KeyProblem, Refusal, Request, Response, Session,
-    StateView, Status, MAX_LINE, PROTOCOL,
+    decode, encode, CaptureView, DestinationView, KeyProblem, Moved, Refusal, Request, Response,
+    Session, StateView, Status, MAX_LINE, PROTOCOL,
 };
 use livecarrier_core::link::{Link, LinkAction};
 use livecarrier_core::plan::{plan, PlanProblem};
@@ -202,6 +202,11 @@ fn requests_and_responses_round_trip() {
             profile_name: "サンプル会場A 定例配信".into(),
             key_ref: "main".into(),
         },
+        Request::MoveKey {
+            from_profile: "サンプル会場A 定例配信".into(),
+            to_profile: "サンプル会場A 夜の部".into(),
+            key_ref: "main".into(),
+        },
     ];
     for r in requests {
         let line = encode(&r);
@@ -255,6 +260,9 @@ fn requests_and_responses_round_trip() {
         Response::KeySaved {},
         Response::KeyDeleted { existed: true },
         Response::KeyState { present: false },
+        Response::KeyMoved {
+            result: Moved::AlreadyThere,
+        },
         Response::KeyFailed {
             problem: KeyProblem::NoAccess,
         },

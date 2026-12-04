@@ -221,13 +221,14 @@ fn whole_as_integer<S: Serializer>(v: &f64, serializer: S) -> Result<S::Ok, S::E
 }
 
 /// 読めなかった理由の1つ。`path` は項目の場所（例：`outputs[1].url`。ファイル全体なら空）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
     pub path: String,
     pub kind: ProblemKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProblemKind {
     /// JSON として読めない。位置は1から数える。
     NotJson { line: usize, column: usize },
@@ -271,7 +272,8 @@ pub enum ProblemKind {
     SecretInUrl,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Expected {
     Object,
     Array,

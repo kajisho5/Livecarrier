@@ -110,3 +110,131 @@ export function startOutput(outputId: string): Promise<void> {
 export function stopOutput(outputId: string): Promise<void> {
   return invoke<void>("stop_output", { outputId });
 }
+
+// ---------------------------------------------------------------------------
+// 現場ファイルを開く・作る・直す（#11、見本 L9・L10・L6）。型は中核の `profile.rs`・`edit.rs` と窓に合わせる。
+
+/** 現場ファイルの中身（`profile::write` の形）。画面で直している途中の数の欄は、打った文字のまま持つ。 */
+export type VenueFile = {
+  format?: number;
+  name: string;
+  role: string;
+  input: { kind: "device"; video: string; audio: string } | { kind: "test" };
+  video: { width: number; height: number; fps: string; bitrate_kbps: number | string; keyframe_sec: number | string };
+  audio: { bitrate_kbps: number | string; sample_rate: number | string; channels: number | string };
+  outputs: VenueOutput[];
+  monitor: Record<string, unknown>;
+};
+
+export type VenueOutput = {
+  id: string;
+  slot: Slot;
+  label: string;
+  protocol: Protocol;
+  url: string;
+  key_ref: string;
+  enabled: boolean;
+  return_url: string | null;
+};
+
+/** 現場ファイルの使えない点の1つ。`path` は項目の場所（`outputs[1].url`）。値は入らない。 */
+export type Problem = { path: string; kind: { kind: string; [k: string]: unknown } };
+
+export type OpenResult =
+  | { kind: "opened" }
+  | { kind: "cancelled" }
+  | { kind: "problems"; problems: Problem[] }
+  | { kind: "too_large" }
+  | { kind: "not_text" }
+  | { kind: "unreadable" }
+  | { kind: "not_idle"; why: { kind: string } };
+
+export type EditError =
+  | { kind: "problems"; problems: Problem[] }
+  | { kind: "not_idle"; why: { kind: string } }
+  | { kind: "name_has_keys" }
+  | { kind: "keys"; problem: string | null }
+  | { kind: "no_sender" };
+
+export type Choices = { state: "checking" } | { state: "known"; names: string[] } | { state: "unknown"; names: string[] };
+
+export type Picture = { width: number; height: number; fps: string; fps_label: string };
+
+export type Say =
+  | { kind: "video_offers"; name: string; width: number; height: number; fps: string }
+  | { kind: "video_does_not_offer"; name: string; width: number; height: number; fps: string }
+  | { kind: "video_modes_unknown"; name: string }
+  | { kind: "video_missing"; name: string }
+  | { kind: "audio_found"; name: string }
+  | { kind: "audio_missing"; name: string }
+  | { kind: "unclear"; name: string }
+  | { kind: "devices_checking" }
+  | { kind: "devices_unknown" }
+  | { kind: "test_signal" }
+  | { kind: "compressor"; compress: Compress };
+
+export type Check = { mark: "ok" | "look" | "unknown"; say: Say };
+
+export type InputEdit = { video_choices: Choices; audio_choices: Choices; pictures: Picture[]; checks: Check[] };
+
+/** 配信キーの頼みの結果。キーそのものは入らない。 */
+export type KeyAnswer =
+  | { result: "saved" }
+  | { result: "deleted"; existed: boolean }
+  | { result: "state"; present: boolean }
+  | { result: "failed"; problem: string };
+
+export function venue(): Promise<VenueFile | null> {
+  return invoke<VenueFile | null>("venue");
+}
+
+export function openVenue(): Promise<OpenResult> {
+  return invoke<OpenResult>("open_venue");
+}
+
+export function newVenue(name: string): Promise<void> {
+  return invoke<void>("new_venue", { name });
+}
+
+export function setVenue(text: string): Promise<void> {
+  return invoke<void>("set_venue", { text });
+}
+
+export function freshOutputId(used: string[]): Promise<string> {
+  return invoke<string>("fresh_output_id", { used });
+}
+
+export function inputEdit(): Promise<InputEdit | null> {
+  return invoke<InputEdit | null>("input_edit");
+}
+
+/** 機器の一覧を取り直す（結果はアプリが覚え、`inputEdit` に出る）。 */
+export function listDevices(): Promise<unknown> {
+  return invoke<unknown>("list_devices");
+}
+
+export function saveKey(profileName: string, keyRef: string, key: string): Promise<KeyAnswer> {
+  return invoke<KeyAnswer>("save_key", { profileName, keyRef, key });
+}
+
+export function deleteKey(profileName: string, keyRef: string): Promise<KeyAnswer> {
+  return invoke<KeyAnswer>("delete_key", { profileName, keyRef });
+}
+
+export function keyState(profileName: string, keyRef: string): Promise<KeyAnswer> {
+  return invoke<KeyAnswer>("key_state", { profileName, keyRef });
+}
+
+/** 画面の編集が使う頼み。撮影用の見本（preview）では作り物に差し替える。 */
+export type EditApi = {
+  venue: typeof venue;
+  setVenue: typeof setVenue;
+  freshOutputId: typeof freshOutputId;
+  inputEdit: typeof inputEdit;
+  listDevices: typeof listDevices;
+  saveKey: typeof saveKey;
+  deleteKey: typeof deleteKey;
+  keyState: typeof keyState;
+};
+
+export const EDIT_API: EditApi = { venue, setVenue, freshOutputId, inputEdit, listDevices, saveKey, deleteKey, keyState };

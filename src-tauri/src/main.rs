@@ -2,15 +2,18 @@
 // 送出は窓とは別の処理（送出役、crates/sender）が受け持つ。窓は送出役につなぎ、落ちたら立ち上げ直す（#43）。
 // 画面に出すもの（#11）は中核が決め（`livecarrier_core::screen`）、窓は集めて渡すだけ。開始・停止は送出役の見張りのスレッドに頼む。
 // 機器の一覧（#9）と圧縮の部品を試すこと（#11）は窓が行う。送出役が何も送っていないときだけ、一度に1つだけ行う。
+// 現場ファイル（#11、見本 L9・L10・L6）は、開く・新しく作る・直すを窓が受ける。使えるかは中核の `profile::read` で確かめる。
+// ファイルへの保存は #47 で行う（それまでは開いているあいだだけ使う）。
 // 配信キー（#10）は送出役が鍵の保管場所に保存する。窓は保存するときだけキーを送出役に渡し、自分では書かない・覚えない・記録しない。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use livecarrier_core::args::VideoEncoder;
 use livecarrier_core::clock::jst;
 use livecarrier_core::devices::{may_list, Devices, Listed, Why};
-use livecarrier_core::ipc::{KeyProblem, Refusal, Request, Response, Status};
+use livecarrier_core::edit::{self, InputEdit, KeyChanges};
+use livecarrier_core::ipc::{KeyProblem, Moved, Refusal, Request, Response, Status};
 use livecarrier_core::plan::enabled_ids;
-use livecarrier_core::profile::{self, Profile};
+use livecarrier_core::profile::{self, Problem, Profile};
 use livecarrier_core::redact::StreamKey;
 use livecarrier_core::screen::{self, Facts, Key, Pick, Screen};
 use livecarrier_core::{APP_NAME, VERSION};
@@ -43,6 +46,8 @@ struct Shared {
     pick: Mutex<Pick>,
     /// 送出役の見張りのスレッドへの頼み。
     orders: Mutex<Option<mpsc::Sender<Asked>>>,
+    /// 最後に取った機器の一覧。まだ取っていなければ `None`。
+    devices: Mutex<Option<Devices>>,
 }
 
 /// 鍵をかけたものを取る。ほかのスレッドが途中で落ちていても、中身はそのまま使う（値を足し引きするだけのため）。
@@ -143,6 +148,7 @@ async fn list_devices(shared: tauri::State<'_, Arc<Shared>>) -> Result<Devices, 
             &shared.log,
             &format!("listed devices: {}", summary(&devices)),
         );
+        *lock(&shared.devices) = Some(devices.clone());
         devices
     })
     .await
@@ -290,6 +296,279 @@ async fn key_state(
         key_ref,
     };
     ask_key(&shared, request, "check the stream key").await
+}
+
+/// 現場ファイルを直せない理由（#11）。画面が言葉に直す。値（URL やキー）は入れない。
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum EditError {
+    /// 中身に使えない点がある。
+    Problems { problems: Vec<Problem> },
+    /// 送っている最中、または送っているかどうか分からない。
+    NotIdle { why: Why },
+    /// 新しい名前の下に、ほかの現場の配信キーがある。
+    NameHasKeys,
+    /// 配信キーを移す・消すことができなかった。名前と配信先は前のまま。
+    Keys { problem: Option<KeyProblem> },
+    /// 送出役を見つけられない、または答えがない。
+    NoSender,
+}
+
+/// 開いている現場の中身。開いていなければ `None`。
+#[tauri::command]
+fn venue(shared: tauri::State<'_, Arc<Shared>>) -> Option<Profile> {
+    lock(&shared.venue).clone()
+}
+
+/// 現場ファイルを開いた結果。
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum OpenResult {
+    Opened,
+    /// 選ばずに閉じた。
+    Cancelled,
+    /// 中身に使えない点がある（すべて）。
+    Problems {
+        problems: Vec<Problem>,
+    },
+    /// 大きすぎる（[`MAX_VENUE_BYTES`] まで）。
+    TooLarge,
+    /// 文字（UTF-8）として読めない。
+    NotText,
+    /// ファイルを読めなかった。
+    Unreadable,
+    /// 送っている最中、または送っているかどうか分からない。
+    NotIdle {
+        why: Why,
+    },
+}
+
+/// 開く現場ファイルの大きさの上限。配信先が数十あっても 1 MiB には届かない。
+const MAX_VENUE_BYTES: u64 = 1024 * 1024;
+
+/// 送っていないと確かめられたときだけ現場を変える（送っている最中に配信キーを動かさないため）。
+fn idle(shared: &Shared) -> Result<(), Why> {
+    may_list(lock(&shared.status).as_ref())
+}
+
+/// 現場ファイルを選んで開く（L9）。ファイルを選ぶ窓は OS のもの。
+#[tauri::command]
+async fn open_venue(
+    app: tauri::AppHandle,
+    shared: tauri::State<'_, Arc<Shared>>,
+) -> Result<OpenResult, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let shared = Arc::clone(&shared);
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(why) = idle(&shared) {
+            return OpenResult::NotIdle { why };
+        }
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .add_filter("Venue file", &["json"])
+            .blocking_pick_file()
+        else {
+            return OpenResult::Cancelled;
+        };
+        let Ok(path) = picked.into_path() else {
+            return OpenResult::Unreadable;
+        };
+        let opened = match read_venue(&path) {
+            Ok(text) => match profile::read(&text) {
+                Ok(venue) => {
+                    let _one = lock(&shared.listing);
+                    if let Err(why) = idle(&shared) {
+                        return OpenResult::NotIdle { why };
+                    }
+                    *lock(&shared.venue) = Some(venue);
+                    refresh_keys(&shared);
+                    OpenResult::Opened
+                }
+                Err(problems) => OpenResult::Problems { problems },
+            },
+            Err(e) => e,
+        };
+        record(
+            &shared.log,
+            &format!("opened a venue file: {}", kind_of(&opened)),
+        );
+        opened
+    })
+    .await
+    .map_err(|e| format!("opening the venue file stopped: {e}"))
+}
+
+/// 記録に書く結果の種類（中身の値は書かない）。
+fn kind_of(o: &OpenResult) -> String {
+    match o {
+        OpenResult::Problems { problems } => format!("{} problems", problems.len()),
+        other => format!("{other:?}"),
+    }
+}
+
+fn read_venue(path: &std::path::Path) -> Result<String, OpenResult> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|_| OpenResult::Unreadable)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_VENUE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| OpenResult::Unreadable)?;
+    if bytes.len() as u64 > MAX_VENUE_BYTES {
+        return Err(OpenResult::TooLarge);
+    }
+    String::from_utf8(bytes).map_err(|_| OpenResult::NotText)
+}
+
+/// 新しい現場を作る（L9 の「新しく作る」）。中身は中核の `edit::starter`。
+#[tauri::command]
+async fn new_venue(shared: tauri::State<'_, Arc<Shared>>, name: String) -> Result<(), EditError> {
+    let shared = Arc::clone(&shared);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = lock(&shared.listing);
+        idle(&shared).map_err(|why| EditError::NotIdle { why })?;
+        let venue = edit::starter(&name);
+        // 名前は利用者が書いたものなので、ファイルとして読めるかを同じ決まりで確かめる
+        profile::read(&profile::write(&venue))
+            .map_err(|problems| EditError::Problems { problems })?;
+        *lock(&shared.venue) = Some(venue);
+        refresh_keys(&shared);
+        record(&shared.log, "made a new venue");
+        Ok(())
+    })
+    .await
+    .map_err(|_| EditError::NoSender)?
+}
+
+/// 足す配信先の `id`。`used` は画面で直している中身の配信先の `id` と `key_ref`。
+#[tauri::command]
+fn fresh_output_id(used: Vec<String>) -> String {
+    edit::fresh_output_id(used.iter().map(String::as_str))
+}
+
+/// 入力の欄（L10）に出すもの。
+#[tauri::command]
+fn input_edit(shared: tauri::State<'_, Arc<Shared>>) -> Option<InputEdit> {
+    let venue = lock(&shared.venue).clone()?;
+    let devices = lock(&shared.devices).clone();
+    let pick = *lock(&shared.pick);
+    Some(edit::input_edit(&venue, devices.as_ref(), pick))
+}
+
+/// 直した現場の中身（現場ファイルの形の文）を使う（L10・L6）。
+/// 名前を変えたら配信キーを新しい名前の下へ移し、消した配信先の配信キーは消す。
+/// 送っている最中、または送っているかどうか分からないときは受けない。
+#[tauri::command]
+async fn set_venue(shared: tauri::State<'_, Arc<Shared>>, text: String) -> Result<(), EditError> {
+    let new = profile::read(&text).map_err(|problems| EditError::Problems { problems })?;
+    let shared = Arc::clone(&shared);
+    tauri::async_runtime::spawn_blocking(move || {
+        // 機器の一覧を取る・圧縮の部品を試す・送出を始める、と同時に行わない
+        let _one = lock(&shared.listing);
+        idle(&shared).map_err(|why| EditError::NotIdle { why })?;
+        let old = lock(&shared.venue).clone();
+        if let Some(old) = &old {
+            let changes = edit::key_changes(old, &new);
+            if !changes.is_empty() {
+                let sender = beside_this_exe(SENDER_EXE).map_err(|_| EditError::NoSender)?;
+                change_keys(&shared, &sender, old, &new, &changes)?;
+            }
+        }
+        *lock(&shared.venue) = Some(new);
+        refresh_keys(&shared);
+        Ok(())
+    })
+    .await
+    .map_err(|_| EditError::NoSender)?
+}
+
+/// 配信キーを移し、消す。移している途中で失敗したら、移したものを元の名前へ戻す。
+fn change_keys(
+    shared: &Shared,
+    sender: &std::path::Path,
+    old: &Profile,
+    new: &Profile,
+    changes: &KeyChanges,
+) -> Result<(), EditError> {
+    let ask = |request: Request| ask_once(sender, request).map_err(|_| EditError::NoSender);
+    // 先に、新しい名前の下にほかの現場のキーがないことを確かめる
+    for key_ref in &changes.moves {
+        match ask(Request::KeyState {
+            profile_name: new.name.clone(),
+            key_ref: key_ref.clone(),
+        })? {
+            Response::KeyState { present: false } => {}
+            Response::KeyState { present: true } => return Err(EditError::NameHasKeys),
+            Response::KeyFailed { problem } => {
+                return Err(EditError::Keys {
+                    problem: Some(problem),
+                })
+            }
+            _ => return Err(EditError::Keys { problem: None }),
+        }
+    }
+    let mut moved: Vec<&String> = Vec::new();
+    let mut failure = None;
+    for key_ref in &changes.moves {
+        let answer = ask(Request::MoveKey {
+            from_profile: old.name.clone(),
+            to_profile: new.name.clone(),
+            key_ref: key_ref.clone(),
+        });
+        match answer {
+            Ok(Response::KeyMoved {
+                result: Moved::Moved,
+            }) => moved.push(key_ref),
+            Ok(Response::KeyMoved {
+                result: Moved::NoKey,
+            }) => {}
+            Ok(Response::KeyMoved {
+                result: Moved::AlreadyThere,
+            }) => {
+                failure = Some(EditError::NameHasKeys);
+                break;
+            }
+            Ok(Response::KeyFailed { problem }) => {
+                failure = Some(EditError::Keys {
+                    problem: Some(problem),
+                });
+                break;
+            }
+            Ok(_) => {
+                failure = Some(EditError::Keys { problem: None });
+                break;
+            }
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+    }
+    if let Some(failure) = failure {
+        for key_ref in moved {
+            let back = ask(Request::MoveKey {
+                from_profile: new.name.clone(),
+                to_profile: old.name.clone(),
+                key_ref: key_ref.clone(),
+            });
+            record(
+                &shared.log,
+                &format!("moved the stream key {key_ref} back: {back:?}"),
+            );
+        }
+        return Err(failure);
+    }
+    for key_ref in &changes.deletes {
+        let answer = ask(Request::DeleteKey {
+            profile_name: old.name.clone(),
+            key_ref: key_ref.clone(),
+        })?;
+        record(
+            &shared.log,
+            &format!("deleted the stream key {key_ref} of a removed destination: {answer:?}"),
+        );
+    }
+    Ok(())
 }
 
 /// 画面に出すもの（#11）。中核が決めたものをそのまま渡す。
@@ -502,8 +781,15 @@ fn main() {
             start_all,
             start_output,
             stop_output,
-            stop_all
+            stop_all,
+            venue,
+            open_venue,
+            new_venue,
+            fresh_output_id,
+            input_edit,
+            set_venue
         ])
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let log = app.path().app_log_dir().ok().and_then(|dir| {
                 std::fs::create_dir_all(&dir).ok()?;
