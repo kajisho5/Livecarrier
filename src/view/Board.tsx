@@ -5,7 +5,7 @@ import type { Row, Screen } from "../backend";
 import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
 import { CheckLine } from "./fields";
-import { AwakeMark, LockButton, lineStyle, MarkGlyph, PillButton, RoundButton, troubleColor } from "./parts";
+import { AwakeMark, LockButton, lineStyle, MarkGlyph, PillButton, RecordButton, RoundButton, troubleColor } from "./parts";
 import symbol from "../../assets/logo/symbol-white.svg";
 
 export const STAGE_W = 1200;
@@ -56,6 +56,8 @@ export type Handlers = {
   open(): void;
   /** 新しい現場を作る（L9）。 */
   make(): void;
+  /** 本番の記録を開く（L7、#13）。 */
+  record(): void;
 };
 
 /** 現場ファイルを開いた結果の文（L9 の押す物の下）。開けたら出さない。 */
@@ -69,6 +71,7 @@ export function Board({
   notice,
   opening,
   on,
+  recordLabel,
 }: {
   s: Screen;
   lang: Lang;
@@ -77,6 +80,8 @@ export function Board({
   notice: string | null;
   opening: Opening;
   on: Handlers;
+  /** 記録を開く押す物の名前（L7、#13）。 */
+  recordLabel: string;
 }) {
   const ys = rowCenters(s.rows.length);
   const onAir = s.top.kind === "on_air";
@@ -86,6 +91,7 @@ export function Board({
     <div className="relative select-none" style={{ width: STAGE_W, height: STAGE_H }} lang={lang}>
       <TopBar venue={s.venue} small={words.topSmall(s.top)} big={words.topBig(s.top)}>
         <AwakeMark awake={s.awake} held={words.awakeHeld} failed={words.awakeFailed} />
+        <RecordButton label={recordLabel} onPress={on.record} />
         {editable && <LockButton open={false} label={ew.editVenue} onPress={on.edit} />}
         {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
         {s.action === "locked" && <LockButton open={false} filled label={words.lockedNote} onPress={on.locked} />}

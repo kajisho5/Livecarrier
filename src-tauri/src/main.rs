@@ -7,6 +7,8 @@
 // 配信キー（#10）は送出役が鍵の保管場所に保存する。窓は保存するときだけキーを送出役に渡し、自分では書かない・覚えない・記録しない。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod records;
+
 use livecarrier_core::args::VideoEncoder;
 use livecarrier_core::check::{pre_start, Fingerprint, Picked};
 use livecarrier_core::clock::jst;
@@ -59,6 +61,8 @@ struct Shared {
     close_words: Mutex<Option<CloseWords>>,
     /// 閉じてよいと確かめた（もう一度は聞かない）。
     may_close: AtomicBool,
+    /// 本番の記録の置き場（#13）。用意できなければ `None`。
+    records: Option<PathBuf>,
 }
 
 /// 送出中に窓を閉じる・終了するときに確かめる文（#12）。
@@ -185,7 +189,7 @@ fn window_ready(
     Ok(())
 }
 
-/// アプリの記録に1行足す（日本時間の時刻を付ける）。記録の形と書き出しは #13 で決める。
+/// アプリの記録に1行足す（日本時間の時刻を付ける）。本番の記録（出来事と書き出し）は [`records`] と送出役が受け持つ（#13）。
 fn record(log: &Option<PathBuf>, line: &str) {
     eprintln!("livecarrier: {line}");
     let Some(path) = log else { return };
@@ -580,6 +584,81 @@ async fn new_venue(
     .map_err(|_| EditError::NoSender)?
 }
 
+/// 本番の記録（L7、#13）。送出の最中と確かめられたときだけ、線の右端をいまにする。
+#[tauri::command]
+async fn record_view(
+    shared: tauri::State<'_, Arc<Shared>>,
+) -> Result<records::RecordReply, records::RecordError> {
+    let shared = Arc::clone(&shared);
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = shared
+            .records
+            .clone()
+            .ok_or(records::RecordError::NoFolder)?;
+        let live = lock(&shared.status)
+            .as_ref()
+            .is_some_and(|s| s.session.is_some());
+        records::reply(&dir, live)
+    })
+    .await
+    .map_err(|_| records::RecordError::Io)?
+}
+
+/// 書き出しの結果。
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Exported {
+    Saved,
+    Cancelled,
+}
+
+/// 記録を CSV に書き出す。表の見出しと文は画面の言葉で受け取る。場所は OS の保存の窓で選ぶ。
+#[tauri::command]
+async fn save_record_csv(
+    app: tauri::AppHandle,
+    table: livecarrier_core::log::CsvTable,
+) -> Result<Exported, records::RecordError> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .add_filter("CSV", &["csv"])
+            .set_file_name(records::csv_name(&table))
+            .blocking_save_file()
+        else {
+            return Ok(Exported::Cancelled);
+        };
+        let path = picked.into_path().map_err(|_| records::RecordError::Io)?;
+        records::write_csv(&path, &table).map_err(|_| records::RecordError::Io)?;
+        Ok(Exported::Saved)
+    })
+    .await
+    .map_err(|_| records::RecordError::Io)?
+}
+
+/// 記録を保存する日数を変え、過ぎたものを消す。
+#[tauri::command]
+fn set_keep_days(
+    shared: tauri::State<'_, Arc<Shared>>,
+    days: u32,
+) -> Result<(), records::RecordError> {
+    if !livecarrier_core::log::keep_days_ok(days) {
+        return Err(records::RecordError::OutOfRange);
+    }
+    let dir = shared
+        .records
+        .as_ref()
+        .ok_or(records::RecordError::NoFolder)?;
+    records::set_settings(dir, &livecarrier_core::log::Settings { keep_days: days })
+        .map_err(|_| records::RecordError::Io)?;
+    record(&shared.log, &format!("records are kept for {days} days"));
+    if let Err(e) = records::prune(dir) {
+        record(&shared.log, &format!("could not remove old records: {e}"));
+    }
+    Ok(())
+}
+
 /// 足す配信先の `id`。`used` は画面で直している中身の配信先の `id` と `key_ref`。
 #[tauri::command]
 fn fresh_output_id(used: Vec<String>) -> String {
@@ -966,13 +1045,20 @@ fn watch_sender(shared: Arc<Shared>) {
                     log,
                     &format!("asked the restarted sender to send again: {r:?}"),
                 ),
-                Notice::Gap { since, seconds } => record(
-                    log,
-                    &format!(
-                        "sending was interrupted from {} for {seconds:.1} s (the sender stopped)",
-                        jst(since)
-                    ),
-                ),
+                Notice::Gap { since, seconds } => {
+                    record(
+                        log,
+                        &format!(
+                            "sending was interrupted from {} for {seconds:.1} s (the sender stopped)",
+                            jst(since)
+                        ),
+                    );
+                    if let Some(dir) = &shared.records {
+                        if let Err(e) = records::add_gap(dir, since, seconds) {
+                            record(log, &format!("could not add the gap to the record: {e}"));
+                        }
+                    }
+                }
                 Notice::Status(status) => set_status(&shared, Some(status)),
             }
         }
@@ -1027,7 +1113,10 @@ fn main() {
             new_venue,
             fresh_output_id,
             input_edit,
-            set_venue
+            set_venue,
+            record_view,
+            save_record_csv,
+            set_keep_days
         ])
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -1035,10 +1124,23 @@ fn main() {
                 std::fs::create_dir_all(&dir).ok()?;
                 Some(dir.join("livecarrier.log"))
             });
+            let records = records::dir();
+            if records.is_none() {
+                record(&log, "no folder for records");
+            }
             let shared = Arc::new(Shared {
                 log,
+                records,
                 ..Shared::default()
             });
+            if let Some(dir) = shared.records.clone() {
+                let log = shared.log.clone();
+                std::thread::spawn(move || match records::prune(&dir) {
+                    Ok(0) => {}
+                    Ok(n) => record(&log, &format!("removed {n} old record files")),
+                    Err(e) => record(&log, &format!("could not remove old records: {e}")),
+                });
+            }
             app.manage(Arc::clone(&shared));
             let checking = Arc::clone(&shared);
             std::thread::spawn(move || check_ffmpeg(&checking));

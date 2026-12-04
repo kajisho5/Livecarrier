@@ -341,6 +341,7 @@ fn status(session: bool, state: StateView) -> Status {
             rate_history: Vec::new(),
             dropped_at_ms: None,
             next_try_sec: None,
+            tries: 0,
         }],
         awake: Awake::Off,
     }

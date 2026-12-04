@@ -13,6 +13,10 @@ import type {
   Picture,
   Problem,
   Protocol,
+  RecordApi,
+  RecordItem,
+  RecordReply,
+  RecordRow,
   Row,
   Screen,
   Slot,
@@ -20,9 +24,11 @@ import type {
   VenueFile,
 } from "../src/backend";
 import { EDIT_WORDS } from "../src/editText";
+import { RECORD_WORDS } from "../src/recordText";
 import { WORDS, type Lang } from "../src/text";
 import { Board, type Opening } from "../src/view/Board";
 import { Editor, type Pane } from "../src/view/Editor";
+import { Record } from "../src/view/Record";
 import "../src/index.css";
 
 type Kind = "ok" | "retrying" | "idle" | "ready" | "missing" | "unknown_key" | "connecting" | "key_rejected" | "could_not_start";
@@ -330,6 +336,103 @@ const EDIT_SCENES: Record<string, () => EditScene> = {
   },
 };
 
+// ---- 本番の記録（L7）。日本時間 8:30:00 に始め、いまは 9:42:48（見本と同じ）。
+const T0 = Date.UTC(2026, 11, 3, 23, 30, 0);
+const SPAN = 75 * 60_000;
+const at = (h: number, m: number, sec: number) => T0 + ((h - 8) * 3600 + (m - 30) * 60 + sec) * 1000;
+const px = (ms: number) => (ms - T0) / SPAN;
+const hms = (ms: number) => {
+  const d = new Date(ms + 9 * 3_600_000);
+  return `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}:${String(d.getUTCSeconds()).padStart(2, "0")}`;
+};
+const item = (ms: number, output: string | null, what: RecordItem["what"], tone: RecordItem["tone"], seconds: number | null = null): RecordItem => ({
+  time: hms(ms),
+  at_ms: ms,
+  output,
+  what,
+  seconds,
+  tone,
+});
+const ticks = [0, 15, 30, 45, 60, 75].map((m) => ({ x: m / 75, label: `${8 + Math.floor((30 + m) / 60)}:${String((30 + m) % 60).padStart(2, "0")}` }));
+const solid = (label: string): RecordRow => ({ label, idle: false, segments: [{ from: 0, to: 1, kind: "sending" }], marks: [] });
+const idleRow = (label: string): RecordRow => ({ label, idle: true, segments: [{ from: 0, to: 1, kind: "idle" }], marks: [] });
+const tubeRow = (label: string, live: boolean): RecordRow => ({
+  label,
+  idle: false,
+  segments: [
+    { from: 0, to: px(at(9, 14, 28)), kind: "sending" },
+    { from: px(at(9, 16, 40)), to: px(at(9, 41, 7)), kind: "sending" },
+    ...(live ? [{ from: px(at(9, 41, 7)), to: 1, kind: "retrying" as const }] : [{ from: px(at(9, 41, 7)), to: px(at(9, 41, 7)), kind: "sending" as const }]),
+  ],
+  marks: [
+    { x: px(at(9, 14, 28)), tone: "attention" },
+    { x: px(at(9, 41, 7)), tone: live ? "retrying" : "attention" },
+  ],
+});
+const L7_ITEMS = (live: boolean): RecordItem[] => [
+  item(at(9, 41, 7), "Sample Tube", { kind: "dropped", others_sending: true }, live ? "retrying" : "attention"),
+  item(at(9, 16, 40), "Sample Tube", { kind: "back", tries: 3 }, "done", 132),
+  item(at(9, 14, 28), "Sample Tube", { kind: "dropped", others_sending: false }, "attention"),
+  item(at(8, 30, 2), "Example Live B", { kind: "started" }, "done"),
+  item(at(8, 30, 0), "Example Live", { kind: "started" }, "done"),
+  item(at(8, 30, 0), null, { kind: "session_started", profile_name: "Sample Venue A", outputs: [] }, "done"),
+];
+const RECORD_SCENES: Record<string, () => { reply: RecordReply; live: boolean }> = {
+  L7: () => ({
+    live: true,
+    reply: {
+      keep_days: { Ok: 30 },
+      view: {
+        profile_name: "Sample Venue A",
+        started_ms: T0,
+        live: true,
+        ticks,
+        rows: [solid("Example Live"), solid("Example Live B"), tubeRow("Sample Tube", true), idleRow("Demo Stream")],
+        items: L7_ITEMS(true),
+        unreadable: 0,
+      },
+    },
+  }),
+  L7_done: () => ({
+    live: false,
+    reply: {
+      keep_days: { Ok: 30 },
+      view: {
+        profile_name: "Sample Venue A",
+        started_ms: T0,
+        live: false,
+        ticks,
+        rows: [solid("Example Live"), solid("Example Live B"), tubeRow("Sample Tube", false), idleRow("Demo Stream")],
+        items: [
+          item(at(9, 45, 0), null, { kind: "session_stopped" }, "done", 4500),
+          item(at(9, 45, 0), "Example Live", { kind: "stopped" }, "done", 4500),
+          item(at(9, 44, 50), "Sample Tube", { kind: "failed_auth" }, "failed"),
+          ...L7_ITEMS(false),
+        ],
+        unreadable: 0,
+      },
+    },
+  }),
+  L7_empty: () => ({ live: false, reply: { keep_days: { Ok: 30 }, view: { profile_name: null, started_ms: null, live: false, ticks: [], rows: [], items: [], unreadable: 0 } } }),
+  L7_worst: () => {
+    const long = "Example Live メイン配信 長い名前の配信先 とても長い名前";
+    const rows = Array.from({ length: 10 }, (_, i) => (i % 3 === 2 ? idleRow(`${long} ${i + 1}`) : i % 3 === 1 ? tubeRow(`${long} ${i + 1}`, true) : solid(`${long} ${i + 1}`)));
+    const items: RecordItem[] = [];
+    for (let i = 0; i < 30; i++) {
+      items.push(item(at(9, 40 - i, 0), `${long} ${i + 1}`, { kind: "back", tries: 27 }, "done", 3600 * 2 + 59 * 60 + 59));
+    }
+    items.unshift(item(at(9, 41, 0), null, { kind: "sender_gap" }, "attention", 125));
+    items.unshift(item(at(9, 42, 0), null, { kind: "capture_failed" }, "failed"));
+    return {
+      live: true,
+      reply: {
+        keep_days: { Err: "unreadable" },
+        view: { profile_name: "サンプル会場A 定例配信 2026 年 12 月 4 日 夜の部 第二部 とても長い現場の名前", started_ms: T0, live: true, ticks, rows, items, unreadable: 3 },
+      },
+    };
+  },
+};
+
 const q = new URLSearchParams(location.search);
 const lang = (q.get("lang") === "ja" ? "ja" : "en") as Lang;
 const sceneName = q.get("scene") ?? "L1";
@@ -337,7 +440,29 @@ const noop = () => {};
 const root = createRoot(document.getElementById("root")!);
 const ew = EDIT_WORDS[lang];
 
-if (sceneName in EDIT_SCENES) {
+if (sceneName in RECORD_SCENES) {
+  const r = RECORD_SCENES[sceneName]();
+  if (lang === "ja" && r.reply.view.profile_name === "Sample Venue A") r.reply.view.profile_name = "サンプル会場A";
+  const api: RecordApi = {
+    recordView: () => Promise.resolve(r.reply),
+    saveRecordCsv: () => Promise.resolve({ kind: "cancelled" }),
+    setKeepDays: () => Promise.resolve(),
+  };
+  const words = WORDS[lang];
+  const top: Top = { kind: "on_air", seconds: 4368 };
+  root.render(
+    <StrictMode>
+      <Record
+        lang={lang}
+        rw={RECORD_WORDS[lang]}
+        venue={null}
+        live={r.live ? { small: words.topSmall(top), big: words.topBig(top) } : null}
+        api={api}
+        onBack={noop}
+      />
+    </StrictMode>,
+  );
+} else if (sceneName in EDIT_SCENES) {
   const e = EDIT_SCENES[sceneName]();
   if (lang === "ja" && e.v.name === "Sample Venue A") e.v.name = "サンプル会場A";
   const s = screen({ kind: "ready" }, []);
@@ -386,7 +511,8 @@ if (sceneName in EDIT_SCENES) {
         ew={ew}
         notice={notice}
         opening={opening}
-        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop }}
+        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop }}
+        recordLabel={RECORD_WORDS[lang].open}
       />
     </StrictMode>,
   );

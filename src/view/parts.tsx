@@ -248,3 +248,20 @@ export function AwakeMark({ awake, held, failed }: { awake: "off" | "held" | "fa
     </span>
   );
 }
+
+/** 送出の画面の上の帯に置く、記録を開く丸い押す物（44px、輪郭だけ）。 */
+export function RecordButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onPress}
+      className="flex size-11 shrink-0 items-center justify-center rounded-full border-[1.5px] border-edge transition-transform duration-100 hover:bg-raised active:scale-[0.96]"
+    >
+      <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
+        <path d="M1 2h16M1 7h16M1 12h10" fill="none" stroke="var(--color-ink)" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    </button>
+  );
+}
