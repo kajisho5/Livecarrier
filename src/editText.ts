@@ -66,6 +66,19 @@ export type EditWords = {
   savesAsYouType: string;
 };
 
+/** 同梱の FFmpeg を使えない理由（中核の `Refusal` のうち FFmpeg のもの）。 */
+const FFMPEG_PROBLEM_EN: Record<string, string> = {
+  ffmpeg_missing: "FFmpeg is missing. Reinstall Livecarrier.",
+  ffmpeg_mismatch: "FFmpeg does not match this version. Reinstall Livecarrier.",
+  ffmpeg_not_pinned: "FFmpeg is not set up for this build.",
+};
+
+const FFMPEG_PROBLEM_JA: Record<string, string> = {
+  ffmpeg_missing: "FFmpeg が見つかりません。Livecarrier を入れ直してください。",
+  ffmpeg_mismatch: "FFmpeg がこのバージョンのものと違います。Livecarrier を入れ直してください。",
+  ffmpeg_not_pinned: "この組み立てには FFmpeg が用意されていません。",
+};
+
 const PROBLEM_EN: Record<string, string> = {
   unknown_format: "This venue file is in a form this version cannot read.",
   missing: "Missing.",
@@ -198,6 +211,26 @@ const EN: EditWords = {
         return "Could not list the devices.";
       case "test_signal":
         return "Sending a test signal. No device is used.";
+      case "video_same_name":
+        return `${String(s.count)} video devices share the name ${s.name}.`;
+      case "audio_same_name":
+        return `${String(s.count)} sound devices share the name ${s.name}.`;
+      case "capture_found":
+        return `${s.video} and ${s.audio} found.`;
+      case "keys_saved":
+        return "Keys saved.";
+      case "key_missing":
+        return `No key saved for ${s.label}.`;
+      case "key_unknown":
+        return `Could not check the key for ${s.label}.`;
+      case "no_outputs":
+        return "No destination is turned on.";
+      case "ffmpeg_verified":
+        return `FFmpeg ${s.version} verified.`;
+      case "ffmpeg_checking":
+        return "Checking FFmpeg.";
+      case "ffmpeg_problem":
+        return FFMPEG_PROBLEM_EN[s.refusal.kind] ?? "FFmpeg cannot be used.";
       case "compressor":
         switch (s.compress.kind) {
           case "chosen":
@@ -336,6 +369,26 @@ const JA: EditWords = {
         return "機器の一覧を取れませんでした。";
       case "test_signal":
         return "テスト信号を送ります。機器は使いません。";
+      case "video_same_name":
+        return `${s.name} という名前の映像の機器が ${String(s.count)} 個あります。`;
+      case "audio_same_name":
+        return `${s.name} という名前の音声の機器が ${String(s.count)} 個あります。`;
+      case "capture_found":
+        return `${s.video} と ${s.audio} が見つかりました。`;
+      case "keys_saved":
+        return "キーは保存済みです。";
+      case "key_missing":
+        return `${s.label} のキーが入っていません。`;
+      case "key_unknown":
+        return `${s.label} のキーを確かめられません。`;
+      case "no_outputs":
+        return "使う配信先がありません。";
+      case "ffmpeg_verified":
+        return `FFmpeg ${s.version} を確かめました。`;
+      case "ffmpeg_checking":
+        return "FFmpeg を確かめています。";
+      case "ffmpeg_problem":
+        return FFMPEG_PROBLEM_JA[s.refusal.kind] ?? "FFmpeg を使えません。";
       case "compressor":
         switch (s.compress.kind) {
           case "chosen":

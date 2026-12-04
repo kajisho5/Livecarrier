@@ -86,6 +86,8 @@ export type Screen = {
   rows: Row[];
   /** スリープを防げているか（#12）。送っているあいだだけ off 以外。 */
   awake: "off" | "held" | "failed";
+  /** 開始前の点検（#12、見本 L3 の左下）。送っていないときで、現場ファイルを開いているときだけ入る。 */
+  checks: Check[];
 };
 
 export function screen(): Promise<Screen> {
@@ -98,7 +100,8 @@ export type OrderError =
   | { kind: "no_sender" }
   | { kind: "no_venue" }
   | { kind: "no_encoder" }
-  | { kind: "busy" };
+  | { kind: "busy" }
+  | { kind: "not_ready" };
 
 export function startAll(): Promise<void> {
   return invoke<void>("start_all");
@@ -177,7 +180,17 @@ export type Say =
   | { kind: "devices_checking" }
   | { kind: "devices_unknown" }
   | { kind: "test_signal" }
-  | { kind: "compressor"; compress: Compress };
+  | { kind: "compressor"; compress: Compress }
+  | { kind: "video_same_name"; name: string; count: number }
+  | { kind: "audio_same_name"; name: string; count: number }
+  | { kind: "capture_found"; video: string; audio: string }
+  | { kind: "keys_saved" }
+  | { kind: "key_missing"; label: string }
+  | { kind: "key_unknown"; label: string }
+  | { kind: "no_outputs" }
+  | { kind: "ffmpeg_verified"; version: string }
+  | { kind: "ffmpeg_checking" }
+  | { kind: "ffmpeg_problem"; refusal: { kind: string } };
 
 export type Check = { mark: "ok" | "look" | "unknown"; say: Say };
 

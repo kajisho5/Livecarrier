@@ -17,6 +17,7 @@ const SHOTS = [
   ["stopped", "en"], ["stopped", "ja"], ["capture_restarting", "en"], ["not_ready", "en"], ["not_ready", "ja"],
   ["no_compressor", "ja"], ["no_sleep_block", "en"], ["no_sleep_block", "ja"], ["no_return", "ja"], ["test_signal", "en"], ["stopping", "en"], ["unknown", "ja"],
   ["no_venue", "en"], ["worst", "en"], ["worst", "ja"], ["L3", "ja"],
+  ["same_name", "en"], ["same_name", "ja"], ["ffmpeg_mismatch", "en"], ["checks_worst", "en"], ["checks_worst", "ja"],
   ["no_venue", "ja"], ["no_venue", "en", "opening=1"], ["no_venue", "ja", "opening=1"],
   ["L10", "en"], ["L10", "ja"], ["L10_missing", "en"], ["L10_missing", "ja"], ["L10_test", "en"],
   ["L6", "en"], ["L6", "ja"], ["L6_problems", "en"], ["L6_problems", "ja"], ["L6_worst", "en"], ["L6_worst", "ja"],
