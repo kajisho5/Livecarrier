@@ -15,12 +15,12 @@ No switching, no scenes, no overlays, no plugins. A fixed FFmpeg build does the 
   <a href="docs/ja/README.md">日本語</a>
 </p>
 
-> **Status: design approved, not built yet. There is nothing to download.**
-> The design document, the look and the logo were approved on 2026-12-04. No application code exists in this repository yet. The only thing built so far is the FFmpeg that will be bundled.
+> **Status: being built. Nothing that can stream yet.**
+> The design document, the look and the logo were approved on 2026-12-04. Version 0.0.1 is only the shell of the app: its window shows the name and the version, and it cannot send anything.
 
 ![Design mock-up of the Livecarrier window: one input on the left, a line that branches to four destinations, one of them reconnecting](docs/design/screens/L1-Trouble.png)
 
-<p align="center"><sub>A design mock-up, not a screenshot. The application does not exist yet, and the video in the picture is a drawing.</sub></p>
+<p align="center"><sub>A design mock-up, not a screenshot. The application cannot do this yet, and the video in the picture is a drawing.</sub></p>
 
 ## What it will do
 
@@ -61,12 +61,16 @@ Checked against [`ROADMAP.md`](ROADMAP.md) and the issue list on 2026-12-04.
 |---|---|
 | Approved | Design document, screen mock-ups, design rules ([`DESIGN.md`](DESIGN.md)), logo |
 | Done | Building and pinning the bundled FFmpeg ([#1](https://github.com/kajisho5/Livecarrier/issues/1)). It builds on GitHub Actions for Windows (x86_64) and macOS (arm64), and the record is in [`ffmpeg/PINNED.md`](ffmpeg/PINNED.md). Only the build is checked: sending to a real destination and encoding on a real GPU are not. SRT with a passphrase is not included. |
-| Not started | Everything else: choosing the sending method ([#2](https://github.com/kajisho5/Livecarrier/issues/2)), choosing encoders ([#3](https://github.com/kajisho5/Livecarrier/issues/3)), and the application itself |
+| Done | Choosing the sending method ([#2](https://github.com/kajisho5/Livecarrier/issues/2)): one process encodes, and a separate process per destination sends. The record is in [`docs/verification/2026-12-send-method.md`](docs/verification/2026-12-send-method.md). |
+| Done | The shell of the app and its automatic checks and releases ([#4](https://github.com/kajisho5/Livecarrier/issues/4)). Version 0.0.1 builds and starts on GitHub Actions for Windows and macOS. It cannot send anything. |
+| In progress | Choosing encoders ([#3](https://github.com/kajisho5/Livecarrier/issues/3)). Checked on GitHub Actions; not on real GPUs. |
+| Not started | Everything else: the core, sending, monitoring, failover |
 
 Planned versions:
 
 | Version | Contents |
 |---|---|
+| 0.0.1 | The shell of the app only. It cannot send |
 | 0.1.0 | Verification, the core, and an app that can send (a prototype) |
 | 0.2.0 | Monitoring |
 | 0.3.0 | Two-PC failover |
@@ -100,7 +104,7 @@ Three small tools for the streaming PC. Each one works alone.
 | | | |
 |---|---|---|
 | [Livecanary](https://github.com/kajisho5/Livecanary) | Watches the streaming PC and warns early | Available as pre-release builds for Windows and macOS. The newest is [0.4.0](https://github.com/kajisho5/Livecanary/releases/tag/v0.4.0) (2026-12-04). |
-| **Livecarrier** | Sends the stream | Design approved, not built |
+| **Livecarrier** | Sends the stream | Being built. Version 0.0.1 is the shell only |
 | [Livenest](https://github.com/kajisho5/Livenest) | Prepares the PC | Design approved, not built |
 
 If Livecanary is installed on the same PC, Livecarrier is planned to show its result as one line in the pre-flight check. It will only read a file that Livecanary writes.

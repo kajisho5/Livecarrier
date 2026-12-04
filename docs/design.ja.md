@@ -71,8 +71,22 @@
 | Tailwind CSS | 4.3.5 | 同上 |
 | TypeScript | 7.0.2 | 同上 |
 | FFmpeg | 8.1.4（固定） | https://ffmpeg.org/download.html （2026-12-04 確認） |
+| tauri-build | 2.8.0 | https://crates.io/crates/tauri-build （2026-12-04 確認） |
+| serde | 1.0.229 | https://crates.io/crates/serde （2026-12-04 確認） |
+| serde_json | 1.0.154 | https://crates.io/crates/serde_json （2026-12-04 確認） |
+| @tauri-apps/api | 2.13.0 | https://www.npmjs.com/package/@tauri-apps/api （2026-12-04 確認） |
+| @tauri-apps/cli | 2.13.0 | https://www.npmjs.com/package/@tauri-apps/cli （2026-12-04 確認） |
+| @vitejs/plugin-react | 6.3.1 | https://www.npmjs.com/package/@vitejs/plugin-react （2026-12-04 確認） |
+| @tailwindcss/vite | 4.3.5 | https://www.npmjs.com/package/@tailwindcss/vite （2026-12-04 確認） |
+| @types/react | 19.3.3 | https://www.npmjs.com/package/@types/react （2026-12-04 確認） |
+| @types/react-dom | 19.3.0 | https://www.npmjs.com/package/@types/react-dom （2026-12-04 確認） |
+| @fontsource/ibm-plex-sans | 5.3.0 | https://www.npmjs.com/package/@fontsource/ibm-plex-sans （2026-12-04 確認） |
+| @fontsource/ibm-plex-sans-condensed | 5.3.0 | https://www.npmjs.com/package/@fontsource/ibm-plex-sans-condensed （2026-12-04 確認） |
+| @fontsource/ibm-plex-sans-jp | 5.3.1 | https://www.npmjs.com/package/@fontsource/ibm-plex-sans-jp （2026-12-04 確認） |
 
-未確認：`tauri-plugin-shell`（FFmpeg の起動に使う）と、鍵の保管に使う部品の最新バージョン。土台のイシューで公式を確認して `Cargo.toml` に固定する。
+crates.io と npm を根拠にした行は、その日にそれぞれの登録先で最新の安定バージョンだったもの。土台（イシュー #4）で `package.json` と `Cargo.lock` に固定した。
+
+未確認：`tauri-plugin-shell`（FFmpeg の起動に使う）と、鍵の保管に使う部品の最新バージョン。土台では使わないので、使うイシュー（#8、#10）で公式を確認して固定する。
 
 FFmpeg の同梱のしかた：Tauri の `bundle.externalBin` に登録し、ファイル名の末尾にOSごとの名前を付ける（https://v2.tauri.app/develop/sidecar/ ）。
 

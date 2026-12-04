@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "src-tauri"]
+# 窓の部品（WebView）がない環境でも、中核だけは組み立ててテストできるようにする
+default-members = ["crates/core"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/kajisho5/Livecarrier"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

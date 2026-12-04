@@ -35,11 +35,11 @@
 - `docs`：設計書、画面の見本、検証の記録
 - `assets/logo`：ロゴとアプリのアイコン
 
-## 確かめ方（予定。土台のイシューで確定する）
+## 確かめ方
 
 - `cargo test -p livecarrier-core`、`cargo clippy -p livecarrier-core --all-targets -- -D warnings`
 - `npm run build`
-- アプリ本体の組み立てと実機の確認は GitHub Actions（Windows・macOS）で行う
+- アプリ本体の組み立てと起動の確認は GitHub Actions（`.github/workflows/build.yml`、Windows・macOS）で行う。実機の確認は人が行い、`docs/verification/` に残す
 - 画面を変えたら実際に開いて撮影して確認する
 
 ## リリース

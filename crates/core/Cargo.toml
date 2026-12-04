@@ -1,0 +1,12 @@
+[package]
+name = "livecarrier-core"
+description = "Every decision Livecarrier makes, testable without a capture device or a window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1.0.154"
