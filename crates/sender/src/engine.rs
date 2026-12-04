@@ -323,7 +323,8 @@ impl Engine {
             .ok_or_else(|| Refusal::UnknownOutput {
                 output_id: output_id.to_owned(),
             })?;
-        if running.session.outputs.iter().any(|o| o == output_id) {
+        // 送っている最中なら何もしない。失敗で終わった配信先は、もう一度始められる
+        if running.dests[i].unit.state.wanted() {
             return Ok(());
         }
         let (line, key) = self.forward_line(&running.session.profile_name, &running.dests[i])?;
@@ -331,7 +332,9 @@ impl Engine {
         if !running.keys.contains(&key) {
             running.keys.push(key);
         }
-        running.session.outputs.push(output_id.to_owned());
+        if !running.session.outputs.iter().any(|o| o == output_id) {
+            running.session.outputs.push(output_id.to_owned());
+        }
         log(format_args!("starting {output_id}"));
         if running.dests[i].unit.state.start(now) == Some(Action::Spawn) {
             self.spawn_dest(running, i, now);
@@ -534,7 +537,21 @@ impl Engine {
                 destinations: Vec::new(),
             },
             Some(r) => Status {
-                session: (!r.stopping).then(|| r.session.clone()),
+                // 送り直しに使うので、失敗で終わった配信先は「送っていた」に入れない
+                session: (!r.stopping).then(|| Session {
+                    outputs: r
+                        .session
+                        .outputs
+                        .iter()
+                        .filter(|id| {
+                            r.dests
+                                .iter()
+                                .any(|d| &d.id == *id && d.unit.state.wanted())
+                        })
+                        .cloned()
+                        .collect(),
+                    ..r.session.clone()
+                }),
                 on_air_sec: (!r.stopping).then(|| now.saturating_sub(r.began).as_secs()),
                 capture: r.capture.state.state().into(),
                 destinations: r

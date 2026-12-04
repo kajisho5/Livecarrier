@@ -1,0 +1,256 @@
+// 画面の言葉（設計書 9.4）。英語を標準にし、OS の言葉が日本語なら日本語にする。
+// 日本語は見本 L8 の言い回しに合わせる。状態の判断はしない（中核が決めたものを言葉に直すだけ）。
+import type { Compress, Detail, InputView, Key, OrderError, Protocol, ReturnView, Slot, Top } from "./backend";
+
+export type Lang = "en" | "ja";
+
+export function langOfThisPc(): Lang {
+  return navigator.language.toLowerCase().startsWith("ja") ? "ja" : "en";
+}
+
+const SLOT: Record<Lang, Record<Slot, string | null>> = {
+  en: { main: "Main", backup: "Backup", extra: null },
+  ja: { main: "メイン", backup: "バックアップ", extra: null },
+};
+
+const PROTOCOL: Record<Protocol, string> = { srt: "SRT", rtmps: "RTMPS", rtmp: "RTMP" };
+
+/** 「Main, SRT」。役目が「ほか」なら送り方だけ。 */
+function about(lang: Lang, slot: Slot | null, protocol: Protocol | null): string {
+  const parts = [slot ? SLOT[lang][slot] : null, protocol ? PROTOCOL[protocol] : null].filter(
+    (p): p is string => p !== null,
+  );
+  return parts.join(lang === "ja" ? "、" : ", ");
+}
+
+const KEY: Record<Lang, Record<Key, string>> = {
+  en: { saved: "Key saved.", missing: "No key saved.", unknown: "Key not checked." },
+  ja: { saved: "キーは保存済み。", missing: "キーが入っていません。", unknown: "キーを確かめられません。" },
+};
+
+/** 時:分:秒（1:12:48）。 */
+export function clock(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export function kbpsNumber(lang: Lang, kbps: number): string {
+  return kbps.toLocaleString(lang === "ja" ? "ja-JP" : "en-US");
+}
+
+export type Words = {
+  topSmall(top: Top): string;
+  topBig(top: Top): string;
+  startAll: string;
+  stopAll: string;
+  start(label: string): string;
+  stop(label: string): string;
+  out: string;
+  outNote: string;
+  outFrame: string;
+  return: string;
+  returnNote(r: ReturnView | null): string;
+  returnFrame(r: ReturnView | null, onAir: boolean): string;
+  detail(d: Detail, slot: Slot | null, protocol: Protocol | null): string;
+  input(i: InputView | null, c: Compress, onAir: boolean): string;
+  order(e: OrderError): string;
+};
+
+function mbps(kbps: number): string {
+  return (kbps / 1000).toFixed(1);
+}
+
+function source(lang: Lang, i: InputView): string {
+  return i.video_device ?? (lang === "ja" ? "テスト信号" : "Test signal");
+}
+
+const REFUSED: Record<Lang, Record<string, string>> = {
+  en: {
+    already_sending: "Already sending.",
+    not_sending: "Not sending.",
+    unknown_output: "This destination is not in the venue file.",
+    bad_profile: "The venue file has problems.",
+    unknown_encoder: "This PC cannot use that compressor.",
+    encoder_not_for_os: "This PC cannot use that compressor.",
+    unsupported_os: "This PC is not supported.",
+    no_outputs: "No destination is turned on.",
+    key_missing: "A destination has no key saved.",
+    key_unavailable: "Could not read a key from this PC's keychain.",
+    bad_output: "A destination's address cannot be used.",
+    bad_capture: "The input cannot be used.",
+    ffmpeg_missing: "FFmpeg is missing. Reinstall Livecarrier.",
+    ffmpeg_mismatch: "FFmpeg does not match this version. Reinstall Livecarrier.",
+    ffmpeg_not_pinned: "FFmpeg is not set up for this build.",
+    no_handoff_port: "Could not open a port inside this PC.",
+  },
+  ja: {
+    already_sending: "もう送っています。",
+    not_sending: "送っていません。",
+    unknown_output: "この配信先は現場ファイルにありません。",
+    bad_profile: "現場ファイルに問題があります。",
+    unknown_encoder: "このPCではその圧縮の部品を使えません。",
+    encoder_not_for_os: "このPCではその圧縮の部品を使えません。",
+    unsupported_os: "このPCには対応していません。",
+    no_outputs: "使う配信先がありません。",
+    key_missing: "キーが入っていない配信先があります。",
+    key_unavailable: "このPCの鍵の保管場所からキーを読めませんでした。",
+    bad_output: "使えない宛先の配信先があります。",
+    bad_capture: "この入力は使えません。",
+    ffmpeg_missing: "FFmpeg が見つかりません。Livecarrier を入れ直してください。",
+    ffmpeg_mismatch: "FFmpeg がこのバージョンのものと違います。Livecarrier を入れ直してください。",
+    ffmpeg_not_pinned: "この組み立てには FFmpeg が用意されていません。",
+    no_handoff_port: "PCの中の受け渡しの口を開けませんでした。",
+  },
+};
+
+const EN: Words = {
+  topSmall: (t) =>
+    t.kind === "on_air" ? "on air" : t.kind === "unknown" ? "sender not answering" : t.kind === "stopping" ? "" : "not sending",
+  topBig: (t) =>
+    ({
+      unknown: "Unknown",
+      no_venue: "No venue file",
+      not_ready: "Not ready",
+      ready: "Ready",
+      on_air: t.kind === "on_air" ? clock(t.seconds) : "",
+      stopping: "Stopping",
+    })[t.kind],
+  startAll: "Start all",
+  stopAll: "Stop all",
+  start: (label) => `Start ${label}`,
+  stop: (label) => `Stop ${label}`,
+  out: "Out",
+  outNote: "what you are sending",
+  outFrame: "Picture is not shown here yet",
+  return: "Return",
+  returnNote: (r) => (r === null ? "" : r.kind === "from" ? `from ${r.label}` : "not set"),
+  returnFrame: (r, onAir) =>
+    r === null || r.kind === "not_set"
+      ? "Not set"
+      : onAir
+        ? "Return is not checked yet"
+        : "Return appears after you start",
+  detail: (d, slot, protocol) => {
+    switch (d.kind) {
+      case "about":
+        return d.key === null ? about("en", slot, protocol) : `${about("en", slot, protocol)}. ${KEY.en[d.key]}`;
+      case "connecting":
+        return "Connecting";
+      case "dropped": {
+        const when = d.at === null ? "Dropped." : `Dropped at ${d.at}.`;
+        return d.next_try_sec === null ? `${when} Trying again.` : `${when} Next try in ${d.next_try_sec} s.`;
+      }
+      case "key_rejected":
+        return "The destination refused the key.";
+      case "could_not_start":
+        return "Could not start sending.";
+      case "not_started":
+        return "Not started";
+    }
+  },
+  input: (i, c, _onAir) => {
+    if (c.kind === "none_works") return "This PC cannot compress video.";
+    if (i === null) return "";
+    const what = `${source("en", i)} at ${i.height}p ${i.fps}`;
+    switch (c.kind) {
+      case "chosen":
+        return `${what}, compressed by ${c.label} to ${mbps(i.bitrate_kbps)} Mbps.`;
+      case "checking":
+        return `${what}. Checking how this PC compresses.`;
+      case "unknown":
+        return `${what}. Could not check how this PC compresses.`;
+    }
+  },
+  order: (e) => {
+    switch (e.kind) {
+      case "refused":
+        return REFUSED.en[e.reason.kind] ?? "The sender did not start.";
+      case "no_sender":
+        return "The sender is not answering.";
+      case "no_venue":
+        return "Open a venue file first.";
+      case "no_encoder":
+        return "This PC has no compressor to use yet.";
+      case "busy":
+        return "Checking this PC. Try again in a moment.";
+    }
+  },
+};
+
+const JA: Words = {
+  topSmall: (t) =>
+    t.kind === "on_air" ? "送出中" : t.kind === "unknown" ? "送出役の応答なし" : t.kind === "stopping" ? "" : "送っていません",
+  topBig: (t) =>
+    ({
+      unknown: "不明",
+      no_venue: "現場ファイルなし",
+      not_ready: "準備が足りません",
+      ready: "開始できます",
+      on_air: t.kind === "on_air" ? clock(t.seconds) : "",
+      stopping: "止めています",
+    })[t.kind],
+  startAll: "すべて開始",
+  stopAll: "すべて停止",
+  start: (label) => `${label} を開始`,
+  stop: (label) => `${label} を停止`,
+  out: "送出",
+  outNote: "いま送っている映像",
+  outFrame: "ここにはまだ映像を出していません",
+  return: "戻り",
+  returnNote: (r) => (r === null ? "" : r.kind === "from" ? `${r.label} から受け取った映像` : "未設定"),
+  returnFrame: (r, onAir) =>
+    r === null || r.kind === "not_set"
+      ? "未設定"
+      : onAir
+        ? "戻りの映像はまだ確かめていません"
+        : "開始すると戻りの映像が出ます",
+  detail: (d, slot, protocol) => {
+    switch (d.kind) {
+      case "about":
+        return d.key === null ? about("ja", slot, protocol) : `${about("ja", slot, protocol)}。${KEY.ja[d.key]}`;
+      case "connecting":
+        return "接続しています";
+      case "dropped": {
+        const when = d.at === null ? "切断。" : `${d.at} に切断。`;
+        return d.next_try_sec === null ? `${when}もう一度試しています。` : `${when}次は ${d.next_try_sec} 秒後に試します。`;
+      }
+      case "key_rejected":
+        return "配信先がキーを断りました。";
+      case "could_not_start":
+        return "送り出しを始められませんでした。";
+      case "not_started":
+        return "開始していません";
+    }
+  },
+  input: (i, c, onAir) => {
+    if (c.kind === "none_works") return "このPCでは映像を圧縮できません。";
+    if (i === null) return "";
+    const what = `${source("ja", i)}、${i.height}p ${i.fps}。`;
+    switch (c.kind) {
+      case "chosen":
+        return `${what}${c.label} で ${mbps(i.bitrate_kbps)} Mbps に圧縮${onAir ? "しています" : "します"}。`;
+      case "checking":
+        return `${what}このPCの圧縮の部品を確かめています。`;
+      case "unknown":
+        return `${what}このPCの圧縮の部品を確かめられませんでした。`;
+    }
+  },
+  order: (e) => {
+    switch (e.kind) {
+      case "refused":
+        return REFUSED.ja[e.reason.kind] ?? "送出役が始めませんでした。";
+      case "no_sender":
+        return "送出役が応答しません。";
+      case "no_venue":
+        return "先に現場ファイルを開いてください。";
+      case "no_encoder":
+        return "このPCで使う圧縮の部品がまだ決まっていません。";
+      case "busy":
+        return "このPCを確かめています。少し待ってからもう一度押してください。";
+    }
+  },
+};
+
+export const WORDS: Record<Lang, Words> = { en: EN, ja: JA };

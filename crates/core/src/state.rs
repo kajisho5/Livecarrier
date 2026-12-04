@@ -101,6 +101,11 @@ impl Destination {
         self.state
     }
 
+    /// 利用者が送りたいと言っているか（始めて、まだ止めておらず、失敗で終わってもいない）。
+    pub fn wanted(&self) -> bool {
+        self.wanted
+    }
+
     /// 切れた時刻（「送出中」から外れて、まだ戻っていないときだけ）。
     pub fn dropped_at(&self) -> Option<Duration> {
         self.dropped_at
