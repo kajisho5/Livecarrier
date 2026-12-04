@@ -1,0 +1,116 @@
+# 同梱する FFmpeg を、消えない場所（このリポジトリの専用のリリース）に置く（イシュー #52）。
+# GitHub Actions の成果物は 90 日で消えるため、固定した実行の成果物をリリースへ写す。
+#
+# - リリースがまだなければ：固定した実行の成果物を取り、指紋を ffmpeg/PINNED.md と照らしてから作る
+# - リリースがあれば：何も作らない
+# - どちらのときも最後に、リリースの中の実行ファイルの指紋を ffmpeg/PINNED.md と照らす。違えば失敗にする
+#
+# アプリのリリース（札 v<バージョン>）とは別の札にする。「最新のリリース」にはしない。
+name: FFmpeg release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ffmpeg/PINNED.md"
+      - ".github/workflows/ffmpeg-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ffmpeg-release
+  cancel-in-progress: false
+
+env:
+  # 置き場の札。FFmpeg を固定し直すときは、新しい札にする（同じ札の中身は差し替えない）
+  TAG: ffmpeg-8.1.4
+  # 固定した FFmpeg を取る、workflow「FFmpeg」の実行（指紋は ffmpeg/PINNED.md と一致を確認済み）。
+  # この成果物は 2027-03-04 13:48（日本時間）に消える。リリースを作ったあとは使わない
+  FFMPEG_RUN_ID: "47269242248"
+
+jobs:
+  release:
+    name: Put the pinned FFmpeg in its release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # リリースを作るため
+      actions: read # 別の実行の成果物（固定した FFmpeg）を取るため
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Is the release already there?
+        id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"; echo "$TAG already exists; only checking it"
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.have.outputs.yes == 'false'
+        with:
+          name: ffmpeg-windows-x86_64
+          path: build/ffmpeg-windows-x86_64
+          run-id: ${{ env.FFMPEG_RUN_ID }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.have.outputs.yes == 'false'
+        with:
+          name: ffmpeg-macos-arm64
+          path: build/ffmpeg-macos-arm64
+          run-id: ${{ env.FFMPEG_RUN_ID }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.have.outputs.yes == 'false'
+        with:
+          name: ffmpeg-source
+          path: build/ffmpeg-source
+          run-id: ${{ env.FFMPEG_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Make the release
+        if: steps.have.outputs.yes == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${TAG#ffmpeg-}"
+          mkdir -p build/assets
+          for target in windows-x86_64 macos-arm64; do
+            dir="build/ffmpeg-$target"
+            exe=ffmpeg; [ "$target" = windows-x86_64 ] && exe=ffmpeg.exe
+            chmod +x "$dir/$exe"
+            ffmpeg/check-file.sh "$target" "$dir/$exe"
+            (cd "$dir" && zip -q -r -X "../assets/ffmpeg-$version-$target.zip" .)
+          done
+          cp build/ffmpeg-source/ffmpeg-$version.tar.xz build/ffmpeg-source/ffmpeg-$version.tar.xz.asc \
+            build/ffmpeg-source/ffmpeg-devel.asc build/assets/
+          (cd build/assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release create "$TAG" build/assets/* \
+            --target "$GITHUB_SHA" \
+            --title "同梱する FFmpeg $version" \
+            --notes-file ffmpeg/release-notes.md \
+            --latest=false
+
+      - name: Check the release against ffmpeg/PINNED.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${TAG#ffmpeg-}"
+          rm -rf build/check && mkdir -p build/check && cd build/check
+          gh release download "$TAG"
+          sha256sum -c SHA256SUMS.txt
+          for target in windows-x86_64 macos-arm64; do
+            exe=ffmpeg; [ "$target" = windows-x86_64 ] && exe=ffmpeg.exe
+            mkdir "$target" && unzip -q "ffmpeg-$version-$target.zip" -d "$target"
+            ../../ffmpeg/check-file.sh "$target" "$target/$exe"
+          done
