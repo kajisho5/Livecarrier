@@ -18,11 +18,18 @@ test-keys = []
 [dependencies]
 livecarrier-core = { path = "../core" }
 sha2 = "0.11.3"
+# 配信キーの保管（#10）。送出役だけが読み書きする
+keyring-core = "1.1.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Developer ID の署名だけのアプリは keychain を使う（README）
+apple-native-keyring-store = { version = "1.0.3", default-features = false, features = ["keychain"] }
+
 [target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1.1.0"
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Security",

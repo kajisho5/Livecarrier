@@ -89,6 +89,15 @@ fn io_loop(mut conn: Conn, jobs: mpsc::Receiver<Job>) {
     }
 }
 
+/// 動いている送出役に1つだけ頼む。配信キーの保存・削除・確かめ（#10）に使う。
+///
+/// 送り直しの見張り（[`Supervisor`]）とは別のつながりにする。鍵の保管場所が待たせても、見張りを待たせないため。
+/// 送出役を起動するのは見張りだけにする。動いていなければ、つながらないという失敗を返す。
+pub fn ask_once(sender_exe: &Path, request: Request) -> io::Result<Response> {
+    let (client, _pid) = Client::connect(&paths::runtime_dir()?, sender_exe)?;
+    client.request(request)
+}
+
 /// 送出役を、窓とは別の処理として起動する。窓が落ちても送出役は動き続ける。
 /// 送出役の記録（標準エラー）は `log` に足していく。
 pub fn spawn_sender(sender_exe: &Path, log: &Path) -> io::Result<u32> {

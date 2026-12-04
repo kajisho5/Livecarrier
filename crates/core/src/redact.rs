@@ -72,6 +72,26 @@ impl StreamKey {
     pub(crate) fn expose(&self) -> &str {
         &self.0
     }
+
+    /// 鍵の保管場所に書くときだけ使う（送出役の `keys`、#10）。記録・エラー・画面には出さない。
+    pub fn for_key_store(&self) -> &str {
+        &self.0
+    }
+}
+
+/// 窓から送出役へ、保存するときだけ渡す（#10）。送出役から窓へは返さない。
+impl serde::Serialize for StreamKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+/// 読むときも [`StreamKey::new`] と同じ決まりで確かめる。断るときの文にキーは入れない。
+impl<'de> serde::Deserialize<'de> for StreamKey {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::new(text).ok_or_else(|| serde::de::Error::custom("not a usable stream key"))
+    }
 }
 
 impl fmt::Debug for StreamKey {
@@ -287,6 +307,15 @@ mod tests {
     fn key_never_shows_in_debug() {
         let k = StreamKey::new("abcd-1234".into()).unwrap();
         assert_eq!(format!("{k:?}"), "StreamKey(****)");
+    }
+
+    #[test]
+    fn a_refused_key_does_not_show_in_the_error() {
+        let err = serde_json::from_str::<StreamKey>(r#""abc def""#).unwrap_err();
+        assert!(!err.to_string().contains("abc"), "{err}");
+        let ok: StreamKey = serde_json::from_str(r#""abcd-1234""#).unwrap();
+        assert_eq!(ok.for_key_store(), "abcd-1234");
+        assert_eq!(serde_json::to_string(&ok).unwrap(), r#""abcd-1234""#);
     }
 
     #[test]

@@ -1,13 +1,15 @@
 // 中核（livecarrier-core）を呼ぶだけの窓。判断は中核に置く（設計書 10章）。
 // 送出は窓とは別の処理（送出役、crates/sender）が受け持つ。窓は送出役につなぎ、落ちたら立ち上げ直す（#43）。
 // 送出の操作の画面は #11 で作る。機器の一覧（#9）は窓が取る。送出役が何も送っていないときだけ取る。
+// 配信キー（#10）は送出役が鍵の保管場所に保存する。窓は保存するときだけキーを送出役に渡し、自分では書かない・覚えない・記録しない。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use livecarrier_core::clock::jst;
 use livecarrier_core::devices::{may_list, Devices, Listed, Why};
-use livecarrier_core::ipc::Status;
+use livecarrier_core::ipc::{KeyProblem, Request, Response, Status};
+use livecarrier_core::redact::StreamKey;
 use livecarrier_core::{APP_NAME, VERSION};
-use livecarrier_sender::client::{Notice, Supervisor};
+use livecarrier_sender::client::{ask_once, Notice, Supervisor};
 use livecarrier_sender::paths::{beside_this_exe, FFMPEG_EXE, SENDER_EXE};
 use serde::Serialize;
 use std::io::Write;
@@ -120,6 +122,97 @@ fn summary(devices: &Devices) -> String {
     )
 }
 
+/// 配信キーの頼みの結果（#10）。キーそのものは入らない。
+#[derive(Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+enum KeyAnswer {
+    Saved,
+    Deleted {
+        existed: bool,
+    },
+    State {
+        present: bool,
+    },
+    /// 鍵の保管場所を使えなかった。
+    Failed {
+        problem: KeyProblem,
+    },
+}
+
+/// 送出役に配信キーの頼みを1つ送る。鍵の保管場所が待たせても窓を止めないよう、別のスレッドで送る。
+/// 失敗の文には、送出役とのつながりのことだけを書く（キーは入らない）。
+async fn ask_key(
+    shared: &Arc<Shared>,
+    request: Request,
+    what: &'static str,
+) -> Result<KeyAnswer, String> {
+    let shared = Arc::clone(shared);
+    tauri::async_runtime::spawn_blocking(move || {
+        let sender =
+            beside_this_exe(SENDER_EXE).map_err(|e| format!("cannot find the sender: {e}"))?;
+        let answer = match ask_once(&sender, request) {
+            Ok(Response::KeySaved {}) => KeyAnswer::Saved,
+            Ok(Response::KeyDeleted { existed }) => KeyAnswer::Deleted { existed },
+            Ok(Response::KeyState { present }) => KeyAnswer::State { present },
+            Ok(Response::KeyFailed { problem }) => KeyAnswer::Failed { problem },
+            Ok(other) => return Err(format!("the sender answered {what} with {other:?}")),
+            Err(e) => return Err(format!("could not reach the sender to {what}: {e}")),
+        };
+        if let KeyAnswer::Failed { problem } = &answer {
+            record(&shared.log, &format!("could not {what}: {problem:?}"));
+        }
+        Ok(answer)
+    })
+    .await
+    .map_err(|e| format!("asking the sender stopped: {e}"))?
+}
+
+/// 配信キーを保存する（同じ名前があれば置き換える）。空、または空白・制御文字を含むキーは送らない。
+#[tauri::command]
+async fn save_key(
+    shared: tauri::State<'_, Arc<Shared>>,
+    profile_name: String,
+    key_ref: String,
+    key: String,
+) -> Result<KeyAnswer, String> {
+    let key = StreamKey::new(key)
+        .ok_or_else(|| "the key is empty, or has spaces or control characters".to_owned())?;
+    let request = Request::SaveKey {
+        profile_name,
+        key_ref,
+        key,
+    };
+    ask_key(&shared, request, "save the stream key").await
+}
+
+/// 配信キーを消す。
+#[tauri::command]
+async fn delete_key(
+    shared: tauri::State<'_, Arc<Shared>>,
+    profile_name: String,
+    key_ref: String,
+) -> Result<KeyAnswer, String> {
+    let request = Request::DeleteKey {
+        profile_name,
+        key_ref,
+    };
+    ask_key(&shared, request, "delete the stream key").await
+}
+
+/// 配信キーが入っているか。キーそのものは返さない。
+#[tauri::command]
+async fn key_state(
+    shared: tauri::State<'_, Arc<Shared>>,
+    profile_name: String,
+    key_ref: String,
+) -> Result<KeyAnswer, String> {
+    let request = Request::KeyState {
+        profile_name,
+        key_ref,
+    };
+    ask_key(&shared, request, "check the stream key").await
+}
+
 /// 送出役につなぎ、なければ起動し、落ちたら立ち上げ直して送り直す（#43）。窓とは別のスレッドで動く。
 fn watch_sender(shared: Arc<Shared>) {
     let log = &shared.log;
@@ -176,7 +269,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             window_ready,
-            list_devices
+            list_devices,
+            save_key,
+            delete_key,
+            key_state
         ])
         .setup(|app| {
             let log = app.path().app_log_dir().ok().and_then(|dir| {

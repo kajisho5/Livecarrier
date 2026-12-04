@@ -3,14 +3,16 @@
 //! 同じ PC の中の通信（Windows は名前付きパイプ、macOS は Unix ドメインソケット）で、1行に1つの JSON を送る。
 //! 窓が1つ頼み（[`Request`]）を書き、送出役が1つ答え（[`Response`]）を書く。送出役から先には書かない。
 //!
-//! - 配信キーは載せない。現場ファイルはキーを持たない（#5）。キーは送出役が鍵の保管場所から読む
+//! - 配信キーは、利用者が保存するときだけ窓から送出役へ載せる（[`Request::SaveKey`]、#10）。
+//!   送出役から窓へは載せない。答えは「入っている・入っていない」だけ。現場ファイルはキーを持たない（#5）
 //! - 1行の長さには上限（[`MAX_LINE`]）を設ける
 
+use crate::redact::StreamKey;
 use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -29,6 +31,22 @@ pub enum Request {
     Status {},
     /// 送出を止めて、送出役を終える（窓を閉じると利用者が決めたとき）。
     Quit {},
+    /// 配信キーを鍵の保管場所に保存する（同じ名前があれば置き換える）。送出の最中でも受ける。
+    SaveKey {
+        profile_name: String,
+        key_ref: String,
+        key: StreamKey,
+    },
+    /// 配信キーを鍵の保管場所から消す。
+    DeleteKey {
+        profile_name: String,
+        key_ref: String,
+    },
+    /// 配信キーが鍵の保管場所に入っているか。キーそのものは返さない。
+    KeyState {
+        profile_name: String,
+        key_ref: String,
+    },
 }
 
 /// 送出役から窓への答え。
@@ -52,6 +70,32 @@ pub enum Response {
     Bye {},
     /// 頼みを読めなかった。
     BadRequest {},
+    /// 配信キーを保存した。
+    KeySaved {},
+    /// 配信キーを消した。`existed` は、消す前に入っていたか。
+    KeyDeleted { existed: bool },
+    /// 配信キーが入っているか。
+    KeyState { present: bool },
+    /// 鍵の保管場所を使えなかった。
+    KeyFailed { problem: KeyProblem },
+}
+
+/// 鍵の保管場所を使えなかった理由。OS の文や値（キー）は入れない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyProblem {
+    /// 鍵の保管場所に入れなかった（鍵がかかっている、断られた）。
+    NoAccess,
+    /// 入っている値を読めなかった（文字として読めない、形が違う）。
+    Unreadable,
+    /// 名前が長すぎる、または使えない文字がある。
+    NameRejected,
+    /// キーが長すぎて、鍵の保管場所に入らない。
+    KeyTooLong,
+    /// この OS（または自動確認用の組み立て）には、使える鍵の保管場所がない。
+    NoStore,
+    /// そのほかの理由で、鍵の保管場所が失敗した。
+    StoreFailed,
 }
 
 /// 始めなかった理由。値（キーや URL）は入れない。
@@ -72,6 +116,11 @@ pub enum Refusal {
     NoOutputs,
     /// この配信先のキーが入っていない。
     KeyMissing { output_id: String },
+    /// この配信先のキーを、鍵の保管場所から読めなかった。
+    KeyUnavailable {
+        output_id: String,
+        problem: KeyProblem,
+    },
     /// この配信先の送り出しの行を作れない。
     BadOutput { output_id: String },
     /// 取り込み・圧縮の行を作れない。

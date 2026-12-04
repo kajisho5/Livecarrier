@@ -89,12 +89,13 @@
 | sha2 | 0.11.3 | https://crates.io/crates/sha2 （2026-12-04 確認）。送出役が同梱の FFmpeg の指紋を照らす |
 | libc | 0.2.191 | https://crates.io/crates/libc （2026-12-04 確認）。macOS の送出役だけで使う |
 | windows-sys | 0.61.2 | https://crates.io/crates/windows-sys （2026-12-04 確認）。Windows の送出役だけで使う。最新は 0.101.0 だが、Tauri などほかの部品がすでに 0.61.2 を使っているので、同じものを使う |
+| keyring-core | 1.1.0 | https://crates.io/crates/keyring-core （2026-12-04 確認）。送出役が配信キーを鍵の保管場所に読み書きする（#10、10.3） |
+| apple-native-keyring-store | 1.0.3 | https://crates.io/crates/apple-native-keyring-store （2026-12-04 確認）。macOS の送出役だけで使う。`keychain` の機能だけを入れる |
+| windows-native-keyring-store | 1.1.0 | https://crates.io/crates/windows-native-keyring-store （2026-12-04 確認）。Windows の送出役だけで使う |
 
 crates.io と npm を根拠にした行は、その日にそれぞれの登録先で最新の安定バージョンだったもの。土台（イシュー #4）で `package.json` と `Cargo.lock` に固定した。
 
 `tauri-plugin-shell` は使わない。FFmpeg は送出役が Rust の標準ライブラリで起動する（10章）。
-
-未確認：鍵の保管に使う部品の最新バージョン。使うイシュー（#10）で公式を確認して固定する。
 
 FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登録し、ファイル名の末尾にOSごとの名前を付ける（https://v2.tauri.app/develop/sidecar/ ）。組み立てのとき、Tauri はこの2つをアプリの実行ファイルと同じフォルダに置く。
 
@@ -404,8 +405,9 @@ crates/core      判断のすべて。OSに依らずテストできる
   link           窓の側の判断（送出役が立ち上がり直したら送り直す、途切れた秒数）
   pinned         同梱の FFmpeg の指紋（ffmpeg/PINNED.md と同じ値）
   clock          記録に付ける日本時間
-crates/sender    送出役。FFmpeg の起動・停止・見張り、つなぎ直し。窓とは別の処理
-src-tauri        窓。送出役につなぎ、落ちたら立ち上げ直す。鍵の保管
+  keys           配信キーを鍵の保管場所に置くときの名前
+crates/sender    送出役。FFmpeg の起動・停止・見張り、つなぎ直し、配信キーの保管。窓とは別の処理
+src-tauri        窓。送出役につなぎ、落ちたら立ち上げ直す
 src              画面（React）
 ffmpeg           組み立て方と固定の記録
 docs             設計書、検証の記録、リリースノート
@@ -427,7 +429,7 @@ docs             設計書、検証の記録、リリースノート
   - Windows：送出役は起動してすぐ、自分を「閉じたら中の処理をまとめて止める」ジョブオブジェクトに入れる。FFmpeg も同じジョブに入るので、送出役が消えると FFmpeg も止まる
   - macOS：FFmpeg は見張り役（送出役の実行ファイルを `--guard` で起動したもの）を通して起動する。見張り役は、送出役が消えて標準入力が閉じたら FFmpeg に `q` を書き、3 秒で終わらなければ強制終了する。送出役は起動したとき、前の送出役が残した FFmpeg がないかを控えから探し、同梱の FFmpeg と同じ実行ファイルのときだけ止める
 - 送出役が落ちたら、窓が送出役を立ち上げ直す。送っていた途中なら、同じ現場ファイルでもう一度始めるよう頼み、途切れた時刻と秒数を記録に残す（`crates/core/src/link.rs`）
-- 配信キーは送出役が鍵の保管場所から読む。窓とのあいだでは渡さない。現場ファイルにはキーを書かない（6章）ので、窓が送る現場ファイルにもキーは入らない
+- 配信キーは保存のときだけ窓から送出役へ渡す。送出役から窓へは返さない（10.3）。現場ファイルにはキーを書かない（6章）ので、窓が送る現場ファイルにもキーは入らない
 - 送出役は始める前に同梱の FFmpeg の指紋を `ffmpeg/PINNED.md` の値と照らす。違えば始めない。macOS では、アプリを組み立てるときと配るときに FFmpeg の署名が付け直され、ファイル全体の指紋が変わる。そのため、署名の部分を除いた中身の指紋で照らす（`crates/core/src/macho.rs`、#53）
 - 窓なしで送出役を操作する手段（コマンドなど）は作らない
 - スリープ防止は #12、閉じるときの確認は #12、記録の形は #13 で作る。それまでは、窓を閉じても送出役は送り続ける
@@ -455,6 +457,25 @@ docs             設計書、検証の記録、リリースノート
   - macOS の FFmpeg は、頼んだ大きさが形と同じで、頼んだコマ数と形のコマ数の上限の差が 0.01 未満のときだけ受け付ける
 - 未確認：実機のキャプチャ機器での出力（#19）。macOS でカメラの利用を許可していないときの出力
 - 根拠：https://ffmpeg.org/ffmpeg-devices.html （dshow、avfoundation）、https://ffmpeg.org/ffmpeg.html （`-loglevel` の `repeat`・`level`）、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/libavdevice/dshow.c 、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/libavdevice/avfoundation.m 、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/fftools/ffmpeg_opt.c （2026-12-04 確認）
+
+### 10.3 配信キーの保管（#10、2026-12-04 に決定）
+
+配信キーを OS の鍵の保管場所に置く。Windows は資格情報マネージャー、macOS はログインのキーチェーンを使う。
+
+- 保存・読み出し・削除は送出役だけが行う（`crates/sender/src/keys.rs`）。窓は、利用者が保存を押したときだけ、キーを送出役に1回渡す。送出役はキーを窓に返さず、「入っている・入っていない」だけを答える
+  - 窓が書いて送出役が読む形にしない。macOS のキーチェーンは項目を作ったアプリだけを確かめなしで読ませるので、送出役が読むたびに許可を求める画面が出る見込みのため
+- 保管の名前：サービス名は `com.seventhwell.livecarrier`、名前は「現場ファイルの名前/`key_ref`」。どちらも `%` と `/` を `%25`・`%2F` にしてからつなぐので、違う組み合わせが同じ名前にならない（`crates/core/src/keys.rs`）。現場ファイルの名前を変えたら、キーは入れ直す（「キーが入っていない」と出る）
+- 送出役がキーを読むのは、送出を始めるときの1回だけ。送出の最中に保存し直したキーは、次に始めるときから使う
+- 鍵の保管場所への頼みは送出役の中で窓とのつながりごとに答える。鍵の保管場所が待たせても、FFmpeg の見張りを待たせない
+- 窓が送る前と送出役が受け取ったときの両方で、空のキーと空白・制御文字を含むキーを断る（FFmpeg に渡す行の意味が変わるため）
+- 鍵の保管場所を使えなかったときは、種類だけを返す（入れなかった、読めなかった、名前を受け付けない、キーが長すぎる、保管場所がない、そのほか）。OS の文は値を含みうるので、記録にも画面にも出さない
+- 保存したキーは画面に二度と出さない。押しているあいだだけ見せるのは、まだ保存していない入力欄だけにする（画面は #11）
+- 書き出しは既定でキーを含めない。含めるときは age の形式で合言葉から暗号化する案で、#13 で最新バージョンを確かめてから入れる
+- 二重化の合言葉も同じ仕組みで置く。保存と読み出しは、二重化のイシュー（#17、#18）で知らせの形と合わせて足す
+- macOS は `keychain` の機能を使う。apple-native-keyring-store の README は、プロビジョニングプロファイルで署名していないアプリには `keychain` を、署名しているアプリには `protected` を勧めている（https://crates.io/crates/apple-native-keyring-store 、2026-12-04 確認）。Livecarrier は Developer ID で署名し、プロファイルは埋め込まない
+- keyring 4.2.0 はこれらをまとめた見本で、README はアプリが keyring-core と保管場所の部品を直接使うよう勧めている（https://crates.io/crates/keyring 、2026-12-04 確認）
+- 確かめ方：GitHub Actions の Windows と Mac で、アプリと同じ組み立ての送出役に、でたらめな試しのキーを保存・確かめ・送出・削除させる。送出役の置き場と記録、アプリのフォルダにキーの文字が無いことを確かめる。Mac は署名して公証したアプリの送出役でも確かめる（`crates/sender/examples/key_check.rs`）
+- 未確認：同じ利用者で動くほかのプログラムから、保存したキーがどこまで読めるか。Windows の資格情報マネージャーで、利用者ごと以上の分け方ができるか
 
 ## 11. 確かめ方
 

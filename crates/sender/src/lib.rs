@@ -5,7 +5,7 @@
 //!
 //! - 判断はすべて中核（`livecarrier-core`）を呼ぶ
 //! - 窓なしで操作する手段（コマンドなど）は持たない。頼みは窓からの同じ PC の中の通信だけで受ける
-//! - 配信キーは送出役が読む（[`keys`]）。窓とのあいだでは渡さない
+//! - 配信キーの保存・読み出し・削除は送出役だけが行う（[`keys`]、#10）。窓は保存するときだけキーを渡し、送出役は窓へ返さない
 //! - 機器の一覧（[`devices`]）は窓が使う。送出役の処理の中では動かさない（#9）
 
 pub mod client;
@@ -16,7 +16,7 @@ pub mod transport;
 mod child;
 mod engine;
 pub mod hash;
-mod keys;
+pub mod keys;
 
 #[cfg(unix)]
 pub mod guard;
@@ -84,14 +84,17 @@ pub fn run() -> ExitCode {
     let ffmpeg = paths::beside_this_exe(paths::FFMPEG_EXE)
         .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
         .unwrap_or_default();
+    let key_source = keys::source();
     let (tx, rx) = mpsc::channel::<Event>();
     {
         let tx = tx.clone();
+        let key_source = key_source.clone();
         std::thread::spawn(move || loop {
             match listener.accept() {
                 Ok(conn) => {
                     let tx = tx.clone();
-                    std::thread::spawn(move || serve(conn, tx));
+                    let key_source = key_source.clone();
+                    std::thread::spawn(move || serve(conn, tx, &*key_source));
                 }
                 Err(e) => {
                     log(format_args!("a window could not connect: {e}"));
@@ -102,7 +105,7 @@ pub fn run() -> ExitCode {
     }
     log(format_args!("ready (pid {})", std::process::id()));
 
-    let mut engine = Engine::new(ffmpeg, runtime_dir, keys::source(), tx);
+    let mut engine = Engine::new(ffmpeg, runtime_dir, key_source, tx);
     let mut clients = 0usize;
     let mut alone_since = Some(Instant::now());
     // 答えたが、まだ窓へ書き終えていない数
@@ -153,7 +156,7 @@ pub fn run() -> ExitCode {
 }
 
 /// 1つの窓とのつながり。頼みを1つ読み、答えを1つ書く。
-fn serve(mut conn: Conn, events: mpsc::Sender<Event>) {
+fn serve(mut conn: Conn, events: mpsc::Sender<Event>, key_source: &dyn keys::KeySource) {
     let _ = events.send(Event::ClientConnected);
     while let Ok(Some(line)) = conn.read_line() {
         let Some(request) = decode::<Request>(&line) else {
@@ -161,6 +164,16 @@ fn serve(mut conn: Conn, events: mpsc::Sender<Event>) {
                 break;
             }
             continue;
+        };
+        // 鍵の保管場所への頼みは、ここで答える（FFmpeg の見張りを待たせない）
+        let request = match keys::answer(key_source, request) {
+            Ok(response) => {
+                if conn.write_line(&encode(&response)).is_err() {
+                    break;
+                }
+                continue;
+            }
+            Err(other) => other,
         };
         let (reply, answer) = mpsc::channel();
         if events.send(Event::Request { request, reply }).is_err() {
