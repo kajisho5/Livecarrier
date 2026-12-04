@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { Row, Screen } from "../backend";
 import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
+import { CheckLine } from "./fields";
 import { AwakeMark, LockButton, lineStyle, MarkGlyph, PillButton, RoundButton, troubleColor } from "./parts";
 import symbol from "../../assets/logo/symbol-white.svg";
 
@@ -30,6 +31,12 @@ const BUTTON_X = 1150;
 const FIRST_ROW_Y = 177;
 const LAST_ROW_Y = 627;
 const ROW_STEP = 150;
+// 開始前の点検（見本 L3）。戻りの映像の下に、1行 31px で折り返して並べる。
+// 全部確かめられたときは見本と同じく 3 つと 1 つに折り返す幅。だめな項目があるときは横いっぱいに広げ、
+// 1項目を 540px までにして 2 行に収める（下に知らせの文を置くため）
+const CHECKS_Y = RETURN_Y + FRAME_H + 13;
+const CHECK_H = 31;
+const CHECKS_CALM_W = 540;
 
 /** 行の真ん中の高さ。4つまでは見本の間隔、それより多ければ同じ高さに詰める。 */
 export function rowCenters(n: number): number[] {
@@ -39,7 +46,8 @@ export function rowCenters(n: number): number[] {
 
 export type Handlers = {
   startAll(): void;
-  stopAll(): void;
+  /** 送出中に鍵を押した（本番ロック。何も変えず、そう知らせる）。 */
+  locked(): void;
   start(id: string): void;
   stop(id: string): void;
   /** 現場を編集する（送っていないときだけ出す）。 */
@@ -80,30 +88,44 @@ export function Board({
         <AwakeMark awake={s.awake} held={words.awakeHeld} failed={words.awakeFailed} />
         {editable && <LockButton open={false} label={ew.editVenue} onPress={on.edit} />}
         {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
-        {s.action === "stop_all" && <PillButton label={words.stopAll} primary={false} onPress={on.stopAll} />}
+        {s.action === "locked" && <LockButton open={false} filled label={words.lockedNote} onPress={on.locked} />}
       </TopBar>
 
       <Caption y={OUT_Y - 17} left={words.out} right={words.outNote} />
       <Frame y={OUT_Y} text={s.input === null ? ew.noInputYet : words.outFrame} />
       <Caption y={RETURN_Y - 17} left={words.return} right={words.returnNote(s.return_video)} />
       <Frame y={RETURN_Y} text={words.returnFrame(s.return_video, onAir)} />
-      <p
-        className="absolute m-0 truncate text-[13px] leading-[18px]"
-        style={{
-          left: FRAME_X,
-          top: RETURN_Y + FRAME_H + 18,
-          width: 540,
-          color: s.compress.kind === "none_works" ? "var(--color-amber)" : "var(--color-mute)",
-        }}
-        title={inputLine}
-      >
-        {inputLine}
-      </p>
+      {s.checks.length > 0 ? (
+        <ul
+          aria-label={words.checksLabel}
+          className="absolute m-0 flex list-none flex-wrap gap-x-[22px] p-0"
+          style={{ left: FRAME_X, top: CHECKS_Y, width: s.checks.every((c) => c.mark === "ok") ? CHECKS_CALM_W : STAGE_W - FRAME_X * 2 }}
+        >
+          {s.checks.map((c, i) => (
+            <li key={i} style={{ maxWidth: CHECKS_CALM_W }}>
+              <CheckLine mark={c.mark} text={words.check(c)} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p
+          className="absolute m-0 truncate text-[13px] leading-[18px]"
+          style={{
+            left: FRAME_X,
+            top: RETURN_Y + FRAME_H + 18,
+            width: 540,
+            color: s.compress.kind === "none_works" ? "var(--color-amber)" : "var(--color-mute)",
+          }}
+          title={inputLine}
+        >
+          {inputLine}
+        </p>
+      )}
       {notice !== null && (
         <p
           role="alert"
           className="absolute m-0 text-[13px] leading-[18px] text-amber"
-          style={{ left: FRAME_X, top: RETURN_Y + FRAME_H + 42, width: 540 }}
+          style={{ left: FRAME_X, top: s.checks.length > 0 ? CHECKS_Y + 2 * CHECK_H + 6 : RETURN_Y + FRAME_H + 42, width: 540 }}
         >
           {notice}
         </p>

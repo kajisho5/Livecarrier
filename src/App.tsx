@@ -7,7 +7,6 @@ import {
   screen,
   startAll,
   startOutput,
-  stopAll,
   stopOutput,
   venue,
   windowReady,
@@ -69,7 +68,7 @@ export function App() {
     announced.current = true;
     const shown = document.querySelector("[data-app-name]")?.textContent ?? "";
     appInfo()
-      .then((info) => windowReady(shown, info.version))
+      .then((info) => windowReady(shown, info.version, words.closeWhileSending))
       .catch((error: unknown) => console.error("window_ready:", error));
   }, [s]);
 
@@ -100,7 +99,7 @@ export function App() {
 
   const on: Handlers = {
     startAll: () => run(startAll),
-    stopAll: () => run(stopAll),
+    locked: () => setNotice(words.lockedNote),
     start: (id) => run(() => startOutput(id)),
     stop: (id) => run(() => stopOutput(id)),
     edit: () => void startEditing(),

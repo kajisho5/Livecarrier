@@ -4,6 +4,7 @@
 
 use crate::paths;
 use crate::transport::{self, Conn};
+use livecarrier_core::check::Picked;
 use livecarrier_core::ipc::{
     decode, encode, Refusal, Request, Response, Session, Status, PROTOCOL,
 };
@@ -281,6 +282,7 @@ impl Supervisor {
             .request(Request::Start {
                 profile: session.profile.clone(),
                 encoder: session.encoder.clone(),
+                devices: session.devices.clone(),
                 outputs: session.outputs.clone(),
             })
     }
@@ -314,6 +316,7 @@ impl Supervisor {
         &mut self,
         profile: String,
         encoder: String,
+        devices: Option<Picked>,
         outputs: Vec<String>,
     ) -> io::Result<Response> {
         let mut ignored = Vec::new();
@@ -330,6 +333,7 @@ impl Supervisor {
             profile_name,
             profile,
             encoder,
+            devices,
             outputs,
         };
         let r = self.send_start(&session)?;

@@ -1,6 +1,7 @@
 // 画面の言葉（設計書 9.4）。英語を標準にし、OS の言葉が日本語なら日本語にする。
 // 日本語は見本 L8 の言い回しに合わせる。状態の判断はしない（中核が決めたものを言葉に直すだけ）。
-import type { Compress, Detail, InputView, Key, OrderError, Protocol, ReturnView, Slot, Top } from "./backend";
+import type { Check, Compress, Detail, InputView, Key, OrderError, Protocol, ReturnView, Slot, Top } from "./backend";
+import { EDIT_WORDS } from "./editText";
 
 export type Lang = "en" | "ja";
 
@@ -44,10 +45,13 @@ export type Words = {
   topSmall(top: Top): string;
   topBig(top: Top): string;
   startAll: string;
-  stopAll: string;
   /** 送出中のスリープ防止の印の説明（held は読み上げ用、failed は画面にも出す）。 */
   awakeHeld: string;
   awakeFailed: string;
+  /** 送っている（または分からない）ときに窓を閉じる・終了するときの確かめ（#12）。 */
+  closeWhileSending: { title: string; message: string; close: string; keep: string };
+  /** 送出中に鍵を押したとき。 */
+  lockedNote: string;
   start(label: string): string;
   stop(label: string): string;
   out: string;
@@ -58,6 +62,10 @@ export type Words = {
   returnFrame(r: ReturnView | null, onAir: boolean): string;
   detail(d: Detail, slot: Slot | null, protocol: Protocol | null): string;
   input(i: InputView | null, c: Compress, onAir: boolean): string;
+  /** 開始前の点検の1項目（見本 L3 の左下）。確かめられたものは短く、だめなものは編集の画面と同じ文で言う。 */
+  check(c: Check): string;
+  /** 点検の並びの読み上げ用の名前。 */
+  checksLabel: string;
   order(e: OrderError): string;
 };
 
@@ -121,11 +129,17 @@ const EN: Words = {
       stopping: "Stopping",
     })[t.kind],
   startAll: "Start all",
-  stopAll: "Stop all",
   awakeHeld: "This PC will not sleep while sending",
   awakeFailed: "Sleep not blocked",
+  closeWhileSending: {
+    title: "Livecarrier may be sending",
+    message: "Closing this window does not stop sending. To stop, hold the stop button of each destination.",
+    close: "Close the window",
+    keep: "Keep it open",
+  },
+  lockedNote: "Settings are locked while sending. To stop, hold the stop button of each destination for 1 second.",
   start: (label) => `Start ${label}`,
-  stop: (label) => `Stop ${label}`,
+  stop: (label) => `Hold to stop ${label}`,
   out: "Out",
   outNote: "what you are sending",
   outFrame: "Picture is not shown here yet",
@@ -168,6 +182,23 @@ const EN: Words = {
         return `${what}. Could not check how this PC compresses.`;
     }
   },
+  check: (c) => {
+    const s = c.say;
+    switch (s.kind) {
+      case "capture_found":
+        return "Capture found";
+      case "test_signal":
+        return "Test signal";
+      case "keys_saved":
+        return "Keys saved";
+      case "ffmpeg_verified":
+        return `FFmpeg ${s.version} verified`;
+      case "compressor":
+        if (s.compress.kind === "chosen") return `${s.compress.label} ready`;
+    }
+    return EDIT_WORDS.en.check(c);
+  },
+  checksLabel: "Checks before starting",
   order: (e) => {
     switch (e.kind) {
       case "refused":
@@ -180,6 +211,8 @@ const EN: Words = {
         return "This PC has no compressor to use yet.";
       case "busy":
         return "Checking this PC. Try again in a moment.";
+      case "not_ready":
+        return "Not started. Fix the checks below the return.";
     }
   },
 };
@@ -197,11 +230,17 @@ const JA: Words = {
       stopping: "止めています",
     })[t.kind],
   startAll: "すべて開始",
-  stopAll: "すべて停止",
   awakeHeld: "送出中はこのPCをスリープさせません",
   awakeFailed: "スリープを止められません",
+  closeWhileSending: {
+    title: "送出しているかもしれません",
+    message: "窓を閉じても送出は止まりません。止めるときは配信先ごとの停止を押し続けてください。",
+    close: "窓を閉じる",
+    keep: "閉じない",
+  },
+  lockedNote: "送出中は設定を変えられません。止めるときは配信先ごとの停止を1秒押し続けてください。",
   start: (label) => `${label} を開始`,
-  stop: (label) => `${label} を停止`,
+  stop: (label) => `${label} を停止（1秒押し続ける）`,
   out: "送出",
   outNote: "いま送っている映像",
   outFrame: "ここにはまだ映像を出していません",
@@ -244,6 +283,23 @@ const JA: Words = {
         return `${what}このPCの圧縮の部品を確かめられませんでした。`;
     }
   },
+  check: (c) => {
+    const s = c.say;
+    switch (s.kind) {
+      case "capture_found":
+        return "取り込み機器あり";
+      case "test_signal":
+        return "テスト信号";
+      case "keys_saved":
+        return "キー保存済み";
+      case "ffmpeg_verified":
+        return `FFmpeg ${s.version} 確認済み`;
+      case "compressor":
+        if (s.compress.kind === "chosen") return `${s.compress.label} 使用可`;
+    }
+    return EDIT_WORDS.ja.check(c);
+  },
+  checksLabel: "開始前の点検",
   order: (e) => {
     switch (e.kind) {
       case "refused":
@@ -256,6 +312,8 @@ const JA: Words = {
         return "このPCで使う圧縮の部品がまだ決まっていません。";
       case "busy":
         return "このPCを確かめています。少し待ってからもう一度押してください。";
+      case "not_ready":
+        return "始めませんでした。戻りの映像の下の点検を直してください。";
     }
   },
 };

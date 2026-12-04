@@ -7,12 +7,13 @@
 //!   送出役から窓へは載せない。答えは「入っている・入っていない」だけ。現場ファイルはキーを持たない（#5）
 //! - 1行の長さには上限（[`MAX_LINE`]）を設ける
 
+use crate::check::Picked;
 use crate::redact::StreamKey;
 use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -24,10 +25,12 @@ pub enum Request {
     /// つないだら最初に送る。
     Hello { protocol: u32, version: String },
     /// 送出を始める。`profile` は現場ファイルの中身、`encoder` は FFmpeg での圧縮の部品の名前。
+    /// `devices` は機器を使うときに FFmpeg に渡す識別（窓が開始前の点検で決めたもの。#57）。テスト信号なら `None`。
     /// `outputs` は始める配信先の `id`（「使う」になっているもの）。空なら取り込み・圧縮だけを始める。
     Start {
         profile: String,
         encoder: String,
+        devices: Option<Picked>,
         outputs: Vec<String>,
     },
     /// 送出の最中に、配信先を1つ始める（#11）。
@@ -204,6 +207,8 @@ pub struct Session {
     pub profile: String,
     /// FFmpeg での圧縮の部品の名前。
     pub encoder: String,
+    /// FFmpeg に渡す機器の識別（[`Request::Start`] の `devices`）。送出役が立ち上げ直したときに、同じ機器で送り直すため。
+    pub devices: Option<Picked>,
     /// 送っていたい配信先の `id`（利用者が始めて、まだ止めていないもの）。
     pub outputs: Vec<String>,
 }

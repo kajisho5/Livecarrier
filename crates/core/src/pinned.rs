@@ -5,6 +5,9 @@
 //! そのため、署名の部分を除いた中身の値（[`crate::macho::without_signature`]）で比べる（#53）。
 //! この写しが `PINNED.md` と同じであることは `tests/pinned.rs` で確かめる。
 
+/// 同梱する FFmpeg のバージョン（`ffmpeg/versions.env` の `FFMPEG_VERSION` の写し。`tests/pinned.rs` で確かめる）。
+pub const FFMPEG_VERSION: &str = "8.1.4";
+
 /// 同梱する FFmpeg の1つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pinned {

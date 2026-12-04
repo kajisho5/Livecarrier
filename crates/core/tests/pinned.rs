@@ -1,6 +1,6 @@
 //! 中核の指紋の写しが `ffmpeg/PINNED.md` と同じか（#8、#53）。
 
-use livecarrier_core::pinned::FFMPEG;
+use livecarrier_core::pinned::{FFMPEG, FFMPEG_VERSION};
 
 /// `heading` の見出しの下にある「| 対象 | ファイル | 値 |」の表の行。
 fn table(md: &str, heading: &str) -> Vec<(String, String, String)> {
@@ -65,4 +65,14 @@ fn without_signature_matches_pinned_md() {
         .unwrap()
         .without_signature
         .is_some());
+}
+
+#[test]
+fn version_matches_versions_env() {
+    let env = include_str!("../../../ffmpeg/versions.env");
+    assert!(
+        env.lines()
+            .any(|l| l == format!("FFMPEG_VERSION={FFMPEG_VERSION}")),
+        "versions.env does not pin {FFMPEG_VERSION}"
+    );
 }

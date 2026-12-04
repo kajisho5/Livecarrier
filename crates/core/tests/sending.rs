@@ -45,6 +45,7 @@ fn plan_uses_enabled_outputs_in_order() {
         &sample(),
         Os::Windows,
         VideoEncoder::MediaFoundation,
+        None,
         &[40000, 40001],
         key_of,
     )
@@ -74,6 +75,7 @@ fn plan_refuses_missing_key_and_port_mismatch() {
             &s,
             Os::Windows,
             VideoEncoder::MediaFoundation,
+            None,
             &[40000],
             key_of
         ),
@@ -85,6 +87,7 @@ fn plan_refuses_missing_key_and_port_mismatch() {
             &s,
             Os::Windows,
             VideoEncoder::MediaFoundation,
+            None,
             &[40000, 40001],
             only_main
         ),
@@ -95,7 +98,14 @@ fn plan_refuses_missing_key_and_port_mismatch() {
     let mut none = s.clone();
     none.outputs.iter_mut().for_each(|o| o.enabled = false);
     assert_eq!(
-        plan(&none, Os::MacOs, VideoEncoder::VideoToolbox, &[], key_of),
+        plan(
+            &none,
+            Os::MacOs,
+            VideoEncoder::VideoToolbox,
+            None,
+            &[],
+            key_of
+        ),
         Err(PlanProblem::NoOutputs)
     );
 }
@@ -106,6 +116,7 @@ fn plan_never_puts_keys_in_redacted_lines() {
         &sample(),
         Os::MacOs,
         VideoEncoder::VideoToolbox,
+        None,
         &[40000, 40001],
         key_of,
     )
@@ -178,6 +189,7 @@ fn requests_and_responses_round_trip() {
         Request::Start {
             profile: SAMPLE.into(),
             encoder: "h264_mf".into(),
+            devices: None,
             outputs: vec!["main".into(), "backup".into()],
         },
         Request::StartOutput {
@@ -223,6 +235,7 @@ fn requests_and_responses_round_trip() {
                 profile_name: "サンプル会場A".into(),
                 profile: SAMPLE.into(),
                 encoder: "h264_videotoolbox".into(),
+                devices: None,
                 outputs: vec!["main".into()],
             }),
             on_air_sec: Some(4368),
@@ -340,6 +353,7 @@ fn session() -> Session {
         profile_name: "サンプル会場A".into(),
         profile: SAMPLE.into(),
         encoder: "h264_mf".into(),
+        devices: None,
         outputs: vec!["main".into()],
     }
 }

@@ -2,6 +2,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type {
+  Check,
   Compress,
   Detail,
   EditApi,
@@ -106,22 +107,42 @@ function reach(rows: Row[], trunk: Line): Row[] {
 const INPUT: InputView = { video_device: "Delta Capture 4K", audio_device: "Nimbus Audio 8", width: 1920, height: 1080, fps: "59.94", bitrate_kbps: 6000 };
 const NVENC: Compress = { kind: "chosen", label: "NVENC" };
 
+const OK_CHECKS: Check[] = [
+  { mark: "ok", say: { kind: "capture_found", video: "Delta Capture 4K", audio: "Nimbus Audio 8" } },
+  { mark: "ok", say: { kind: "keys_saved" } },
+  { mark: "ok", say: { kind: "compressor", compress: NVENC } },
+  { mark: "ok", say: { kind: "ffmpeg_verified", version: "8.1.4" } },
+];
+
+/** 点検の1項目だけを差し替える（0 取り込み、1 キー、2 圧縮、3 FFmpeg）。 */
+function checksWith(at: number, c: Check): Check[] {
+  return OK_CHECKS.map((x, i) => (i === at ? c : x));
+}
+
 function screen(top: Top, rows: Row[], o: Partial<Screen> = {}): Screen {
   const onAir = top.kind === "on_air" || top.kind === "stopping";
   const trunk: Line = o.trunk ?? (onAir ? "flowing" : "idle");
   return {
     venue: "Sample Venue A",
     top,
-    action: top.kind === "on_air" ? "stop_all" : top.kind === "ready" ? "start_all" : null,
+    action: top.kind === "on_air" ? "locked" : top.kind === "ready" ? "start_all" : null,
     input: INPUT,
     compress: NVENC,
     return_video: { kind: "from", label: "Example Live" },
     trunk,
     rows: reach(rows, trunk),
     awake: top.kind === "on_air" ? "held" : "off",
+    checks: onAir || top.kind === "no_venue" ? [] : OK_CHECKS,
     ...o,
     ...(o.rows ? { rows: reach(o.rows, trunk) } : {}),
   };
+}
+
+/** 中核と同じく、キーのほかの点検が通っていなければ、配信先の「開始」を出さない。 */
+function withChecks(s: Screen): Screen {
+  const keyKinds = ["keys_saved", "key_missing", "key_unknown", "no_outputs"];
+  const othersOk = s.checks.filter((c) => !keyKinds.includes(c.say.kind)).every((c) => c.mark === "ok");
+  return othersOk ? s : { ...s, rows: s.rows.map((r) => (r.button === "start" ? { ...r, button: null } : r)) };
 }
 
 const ON_AIR: Top = { kind: "on_air", seconds: 4368 };
@@ -148,16 +169,49 @@ const SCENES: Record<string, () => Screen> = {
   stopped: () => screen(ON_AIR, FOUR(["ok", "key_rejected", "could_not_start", "connecting"])),
   capture_restarting: () => screen(ON_AIR, FOUR(["retrying", "retrying", "idle", "idle"]), { trunk: "retrying" }),
   not_ready: () =>
-    screen({ kind: "not_ready" }, FOUR(["ready", "missing", "unknown_key", "ready"]), { compress: { kind: "checking" } }),
-  no_compressor: () => screen({ kind: "not_ready" }, FOUR(["ready", "ready", "ready", "ready"]), { compress: { kind: "none_works" } }),
+    screen({ kind: "not_ready" }, FOUR(["ready", "missing", "unknown_key", "ready"]), {
+      compress: { kind: "checking" },
+      checks: [
+        OK_CHECKS[0],
+        { mark: "look", say: { kind: "key_missing", label: "Example Live B" } },
+        { mark: "unknown", say: { kind: "compressor", compress: { kind: "checking" } } },
+        OK_CHECKS[3],
+      ],
+    }),
+  no_compressor: () =>
+    screen({ kind: "not_ready" }, FOUR(["ready", "ready", "ready", "ready"]), {
+      compress: { kind: "none_works" },
+      checks: checksWith(2, { mark: "look", say: { kind: "compressor", compress: { kind: "none_works" } } }),
+    }),
+  same_name: () =>
+    screen({ kind: "not_ready" }, FOUR(["ready", "ready", "ready", "ready"]), {
+      checks: checksWith(0, { mark: "look", say: { kind: "video_same_name", name: "Delta Capture 4K", count: 2 } }),
+    }),
+  ffmpeg_mismatch: () =>
+    screen({ kind: "not_ready" }, FOUR(["ready", "ready", "ready", "ready"]), {
+      checks: checksWith(3, { mark: "look", say: { kind: "ffmpeg_problem", refusal: { kind: "ffmpeg_mismatch" } } }),
+    }),
+  checks_worst: () =>
+    screen({ kind: "not_ready" }, FOUR(["ready", "missing", "unknown_key", "ready"]), {
+      checks: [
+        { mark: "look", say: { kind: "video_missing", name: "Delta Capture 4K Pro Max Ultra HDMI 2.1 (Port 3) とても長い機器の名前" } },
+        { mark: "look", say: { kind: "key_missing", label: "Example Live メイン配信 長い名前の配信先 その2" } },
+        { mark: "unknown", say: { kind: "compressor", compress: { kind: "unknown" } } },
+        { mark: "look", say: { kind: "ffmpeg_problem", refusal: { kind: "ffmpeg_mismatch" } } },
+      ],
+    }),
   no_sleep_block: () => screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { awake: "failed" }),
   no_return: () => screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { return_video: { kind: "not_set" } }),
   test_signal: () =>
     screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), {
       input: { ...INPUT, video_device: null, audio_device: null, width: 1280, height: 720, fps: "30", bitrate_kbps: 3000 },
+      checks: checksWith(0, { mark: "ok", say: { kind: "test_signal" } }),
     }),
   stopping: () => screen({ kind: "stopping" }, FOUR(["ok", "ok", "ok", "ok"]).map((r) => ({ ...r, button: null })), { action: null }),
-  unknown: () => screen({ kind: "unknown" }, FOUR(["unknown_key", "unknown_key", "unknown_key", "unknown_key"])),
+  unknown: () =>
+    screen({ kind: "unknown" }, FOUR(["unknown_key", "unknown_key", "unknown_key", "unknown_key"]), {
+      checks: checksWith(1, { mark: "unknown", say: { kind: "key_unknown", label: "Example Live" } }),
+    }),
   no_venue: () =>
     screen({ kind: "no_venue" }, [], { venue: null, input: null, return_video: null }),
   worst: () =>
@@ -304,7 +358,7 @@ if (sceneName in EDIT_SCENES) {
     </StrictMode>,
   );
 } else {
-  const make = SCENES[sceneName] ?? SCENES.L1;
+  const make = () => withChecks((SCENES[sceneName] ?? SCENES.L1)());
   const s = make();
   if (lang === "ja" && s.venue === "Sample Venue A") s.venue = "サンプル会場A";
   const notice = q.get("notice") === "1" ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } }) : null;
@@ -319,6 +373,10 @@ if (sceneName in EDIT_SCENES) {
           ],
         }
       : null;
+  // 止めるが効いた配信先を残す（scripts/check_hold.mjs が読む）
+  const w = window as unknown as { stopped?: string[] };
+  w.stopped = [];
+  const pressed = (id: string) => w.stopped?.push(id);
   root.render(
     <StrictMode>
       <Board
@@ -328,7 +386,7 @@ if (sceneName in EDIT_SCENES) {
         ew={ew}
         notice={notice}
         opening={opening}
-        on={{ startAll: noop, stopAll: noop, start: noop, stop: noop, edit: noop, open: noop, make: noop }}
+        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop }}
       />
     </StrictMode>,
   );

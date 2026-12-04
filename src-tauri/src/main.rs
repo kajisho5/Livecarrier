@@ -8,16 +8,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use livecarrier_core::args::VideoEncoder;
+use livecarrier_core::check::{pre_start, Fingerprint, Picked};
 use livecarrier_core::clock::jst;
 use livecarrier_core::devices::{may_list, Devices, Listed, Why};
 use livecarrier_core::edit::{self, InputEdit, KeyChanges};
 use livecarrier_core::ipc::{KeyProblem, Moved, Refusal, Request, Response, Status};
+use livecarrier_core::pinned;
 use livecarrier_core::plan::enabled_ids;
-use livecarrier_core::profile::{self, Problem, Profile};
+use livecarrier_core::profile::{self, Input, Problem, Profile};
 use livecarrier_core::redact::StreamKey;
 use livecarrier_core::screen::{self, Facts, Key, Pick, Screen};
 use livecarrier_core::{APP_NAME, VERSION};
 use livecarrier_sender::client::{ask_once, Notice, Supervisor};
+use livecarrier_sender::hash::check_pinned;
 use livecarrier_sender::paths::{beside_this_exe, FFMPEG_EXE, SENDER_EXE};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -50,6 +53,61 @@ struct Shared {
     orders: Mutex<Option<mpsc::Sender<Asked>>>,
     /// 最後に取った機器の一覧。まだ取っていなければ `None`。
     devices: Mutex<Option<Devices>>,
+    /// 同梱の FFmpeg の指紋を確かめた結果（開始前の点検、#12）。
+    ffmpeg: Mutex<Fingerprint>,
+    /// 送出中に閉じるときに確かめる文（画面の言葉。画面が描けたら受け取る）。
+    close_words: Mutex<Option<CloseWords>>,
+    /// 閉じてよいと確かめた（もう一度は聞かない）。
+    may_close: AtomicBool,
+}
+
+/// 送出中に窓を閉じる・終了するときに確かめる文（#12）。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct CloseWords {
+    title: String,
+    message: String,
+    close: String,
+    keep: String,
+}
+
+/// 閉じる・終了する前に確かめるか。送っていないと確かめられたときだけ聞かない（分からないときも聞く）。
+fn must_ask_before_closing(shared: &Shared) -> bool {
+    !shared.may_close.load(Ordering::SeqCst) && idle(shared).is_err()
+}
+
+/// 確かめる窓を出し、閉じてよいと言われたら `then` を呼ぶ。
+fn ask_before_closing(
+    app: &tauri::AppHandle,
+    shared: &Arc<Shared>,
+    then: impl FnOnce() + Send + 'static,
+) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let words = lock(&shared.close_words).clone().unwrap_or(CloseWords {
+        // 画面が描ける前は画面の言葉を受け取っていない
+        title: "Livecarrier may be sending".into(),
+        message: "Closing this window does not stop sending.".into(),
+        close: "Close the window".into(),
+        keep: "Keep it open".into(),
+    });
+    let shared = Arc::clone(shared);
+    app.dialog()
+        .message(words.message)
+        .title(words.title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            words.close,
+            words.keep,
+        ))
+        .show(move |close| {
+            record(
+                &shared.log,
+                &format!("asked before closing while sending: close={close}"),
+            );
+            if close {
+                shared.may_close.store(true, Ordering::SeqCst);
+                then();
+            }
+        });
 }
 
 /// 鍵をかけたものを取る。ほかのスレッドが途中で落ちていても、中身はそのまま使う（値を足し引きするだけのため）。
@@ -63,7 +121,12 @@ type Asked = (Order, mpsc::Sender<Result<(), OrderError>>);
 /// 利用者の操作（#11）。
 #[derive(Debug)]
 enum Order {
-    StartAll,
+    /// 送出を始める。開始前の点検を通ったあとに頼む（`devices` は点検で決めた機器の識別）。
+    Start {
+        outputs: Vec<String>,
+        devices: Option<Picked>,
+    },
+    /// 送出の最中に、配信先を1つ始める。
     StartOutput(String),
     StopOutput(String),
     StopAll,
@@ -83,6 +146,8 @@ enum OrderError {
     NoEncoder,
     /// 機器の一覧を取っている、または圧縮の部品を試している最中。
     Busy,
+    /// 開始前の点検を通らなかった。どの項目かは画面の点検に出る（#12）。
+    NotReady,
 }
 
 #[derive(Serialize)]
@@ -103,7 +168,13 @@ fn app_info() -> AppInfo {
 /// 窓が画面を描き終えたときに、描いた名前と、受け取ったバージョンを添えて呼ぶ。
 /// 標準出力に1行書く。GitHub Actions の起動の確認は、この行で「窓が描けて、アプリまで届いた」ことを見る。
 #[tauri::command]
-fn window_ready(name: String, version: String) -> Result<(), String> {
+fn window_ready(
+    shared: tauri::State<'_, Arc<Shared>>,
+    name: String,
+    version: String,
+    close: CloseWords,
+) -> Result<(), String> {
+    *lock(&shared.close_words) = Some(close);
     if name != APP_NAME || version != VERSION {
         let message =
             format!("the window shows {name} {version}, but this is {APP_NAME} {VERSION}");
@@ -138,23 +209,42 @@ async fn list_devices(shared: tauri::State<'_, Arc<Shared>>) -> Result<Devices, 
     let shared = Arc::clone(&shared);
     tauri::async_runtime::spawn_blocking(move || {
         let _one = lock(&shared.listing);
-        let allowed = may_list(lock(&shared.status).as_ref());
-        let devices = match (allowed, beside_this_exe(FFMPEG_EXE)) {
-            (Err(why), _) => Devices::unknown(why),
-            (Ok(()), Err(e)) => Devices::unknown(Why::NotRun {
-                detail: format!("cannot find FFmpeg: {e}"),
-            }),
-            (Ok(()), Ok(ffmpeg)) => livecarrier_sender::devices::list(&ffmpeg, |_, _| {}),
-        };
-        record(
-            &shared.log,
-            &format!("listed devices: {}", summary(&devices)),
-        );
-        *lock(&shared.devices) = Some(devices.clone());
-        devices
+        list_now(&shared)
     })
     .await
     .map_err(|e| format!("listing the devices stopped: {e}"))
+}
+
+/// 機器の一覧を取り、覚える。呼ぶ側が `listing` を持っていること。送っていないと確かめられたときだけ取る。
+fn list_now(shared: &Shared) -> Devices {
+    let allowed = may_list(lock(&shared.status).as_ref());
+    let devices = match (allowed, beside_this_exe(FFMPEG_EXE)) {
+        (Err(why), _) => Devices::unknown(why),
+        (Ok(()), Err(e)) => Devices::unknown(Why::NotRun {
+            detail: format!("cannot find FFmpeg: {e}"),
+        }),
+        (Ok(()), Ok(ffmpeg)) => livecarrier_sender::devices::list(&ffmpeg, |_, _| {}),
+    };
+    record(
+        &shared.log,
+        &format!("listed devices: {}", summary(&devices)),
+    );
+    *lock(&shared.devices) = Some(devices.clone());
+    devices
+}
+
+/// 同梱の FFmpeg の指紋を確かめ、覚える（開始前の点検、#12）。送出役も起動する前に同じことを確かめる。
+fn check_ffmpeg(shared: &Shared) {
+    let result = match (pinned::ffmpeg_for_this_build(), beside_this_exe(FFMPEG_EXE)) {
+        (None, _) => Fingerprint::Refused(Refusal::FfmpegNotPinned),
+        (Some(_), Err(_)) => Fingerprint::Refused(Refusal::FfmpegMissing),
+        (Some(pin), Ok(path)) => match check_pinned(&path, &pin) {
+            Ok(()) => Fingerprint::Matched,
+            Err(refusal) => Fingerprint::Refused(refusal),
+        },
+    };
+    record(&shared.log, &format!("FFmpeg fingerprint: {result:?}"));
+    *lock(&shared.ffmpeg) = result;
 }
 
 /// 記録に書く一覧のまとめ（数か、分からなかった理由）。
@@ -649,11 +739,15 @@ fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
     let venue = lock(&shared.venue).clone();
     let keys = lock(&shared.keys).clone();
     let pick = *lock(&shared.pick);
+    let devices = lock(&shared.devices).clone();
+    let ffmpeg = lock(&shared.ffmpeg).clone();
     screen::decide(&Facts {
         sender: status.as_ref(),
         venue: venue.as_ref(),
         keys: &keys,
         encoder: pick,
+        devices: devices.as_ref(),
+        ffmpeg: &ffmpeg,
     })
 }
 
@@ -669,34 +763,92 @@ async fn order(shared: &Arc<Shared>, order: Order) -> Result<(), OrderError> {
     .map_err(|_| OrderError::NoSender)?
 }
 
-/// 「使う」配信先をすべて始める。
+/// 「使う」配信先をすべて始める。開始前の点検を通ったときだけ始める（#12）。
 #[tauri::command]
 async fn start_all(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), OrderError> {
-    order(&shared, Order::StartAll).await
+    let shared = Arc::clone(&shared);
+    let (outputs, devices) = prepare(&shared, None).await?;
+    order(&shared, Order::Start { outputs, devices }).await
 }
 
-/// 配信先を1つ始める。送っていなければ、その配信先だけで送出を始める。
+/// 配信先を1つ始める。送っていなければ、開始前の点検を通ったときだけ、その配信先だけで送出を始める。
 #[tauri::command]
 async fn start_output(
     shared: tauri::State<'_, Arc<Shared>>,
     output_id: String,
 ) -> Result<(), OrderError> {
-    order(&shared, Order::StartOutput(output_id)).await
+    let shared = Arc::clone(&shared);
+    let sending = lock(&shared.status)
+        .as_ref()
+        .is_some_and(|st| st.session.is_some());
+    if sending {
+        return order(&shared, Order::StartOutput(output_id)).await;
+    }
+    let (outputs, devices) = prepare(&shared, Some(output_id)).await?;
+    order(&shared, Order::Start { outputs, devices }).await
 }
 
-/// 送出の最中に、配信先を1つ止める。
+/// 開始前の点検（#12）。機器の一覧を取り直し、FFmpeg の指紋を確かめ直してから、中核の `check::pre_start` で決める。
+/// 通れば、始める配信先と、FFmpeg に渡す機器の識別を返す。
+async fn prepare(
+    shared: &Arc<Shared>,
+    only: Option<String>,
+) -> Result<(Vec<String>, Option<Picked>), OrderError> {
+    let shared = Arc::clone(shared);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = shared.listing.try_lock().map_err(|_| OrderError::Busy)?;
+        match idle(&shared) {
+            Ok(()) => {}
+            Err(Why::Sending) => {
+                return Err(OrderError::Refused {
+                    reason: Refusal::AlreadySending,
+                })
+            }
+            Err(_) => return Err(OrderError::NoSender),
+        }
+        let venue = lock(&shared.venue).clone().ok_or(OrderError::NoVenue)?;
+        check_ffmpeg(&shared);
+        if matches!(venue.input, Input::Device { .. }) {
+            list_now(&shared);
+        }
+        let devices = lock(&shared.devices).clone();
+        let keys = lock(&shared.keys).clone();
+        let pick = *lock(&shared.pick);
+        let ffmpeg = lock(&shared.ffmpeg).clone();
+        let pre = pre_start(&venue, devices.as_ref(), &keys, pick, &ffmpeg);
+        let (passed, outputs) = match &only {
+            None => (pre.passed(), enabled_ids(&venue)),
+            Some(id) => (pre.passes_for(&venue, &keys, id), vec![id.clone()]),
+        };
+        let marks: Vec<String> = pre.checks.iter().map(|c| format!("{:?}", c.mark)).collect();
+        record(
+            &shared.log,
+            &format!("checked before starting: {}", marks.join(", ")),
+        );
+        if passed {
+            Ok((outputs, pre.picked))
+        } else {
+            Err(OrderError::NotReady)
+        }
+    })
+    .await
+    .map_err(|_| OrderError::NoSender)?
+}
+
+/// 送出の最中に、配信先を1つ止める（画面では 1 秒の長押し）。
 #[tauri::command]
 async fn stop_output(
     shared: tauri::State<'_, Arc<Shared>>,
     output_id: String,
 ) -> Result<(), OrderError> {
+    // 送っている最後の配信先なら、取り込み・圧縮も止めて送出を終える（送出中は「すべて停止」を置かないため。#12）
+    let all = lock(&shared.status)
+        .as_ref()
+        .is_some_and(|st| screen::stop_what(st, &output_id) == screen::StopWhat::All);
+    if all {
+        return order(&shared, Order::StopAll).await;
+    }
     order(&shared, Order::StopOutput(output_id)).await
-}
-
-/// すべて止める。
-#[tauri::command]
-async fn stop_all(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), OrderError> {
-    order(&shared, Order::StopAll).await
 }
 
 /// 頼みを送出役に送る（見張りのスレッドの中で呼ぶ）。
@@ -713,19 +865,25 @@ fn carry_out(
     let answer = match order {
         Order::StopAll => supervisor.stop(),
         Order::StopOutput(id) => supervisor.stop_output(id.clone()),
-        Order::StartOutput(id) if sending => supervisor.start_output(id.clone()),
-        Order::StartAll | Order::StartOutput(_) => {
+        Order::StartOutput(id) => supervisor.start_output(id.clone()),
+        Order::Start { .. } if sending => {
+            return Err(OrderError::Refused {
+                reason: Refusal::AlreadySending,
+            })
+        }
+        Order::Start { outputs, devices } => {
             // 機器の一覧を取っている・圧縮の部品を試しているあいだは始めない（設計書 10.2）
             let _idle = shared.listing.try_lock().map_err(|_| OrderError::Busy)?;
             let venue = lock(&shared.venue).clone().ok_or(OrderError::NoVenue)?;
             let Pick::Chosen(encoder) = *lock(&shared.pick) else {
                 return Err(OrderError::NoEncoder);
             };
-            let outputs = match order {
-                Order::StartOutput(id) => vec![id.clone()],
-                _ => enabled_ids(&venue),
-            };
-            supervisor.start(profile::write(&venue), encoder_name(encoder), outputs)
+            supervisor.start(
+                profile::write(&venue),
+                encoder_name(encoder),
+                devices.clone(),
+                outputs.clone(),
+            )
         }
     };
     match answer {
@@ -818,15 +976,27 @@ fn watch_sender(shared: Arc<Shared>) {
                 Notice::Status(status) => set_status(&shared, Some(status)),
             }
         }
-        // 送っていないと分かったら、圧縮の部品を1回だけ試す（試せなかったときは、次に送っていないときにもう一度）
-        if *lock(&shared.pick) == Pick::Checking
+        // 送っていないと分かったら、圧縮の部品を1回だけ試す（試せなかったときは、次に送っていないときにもう一度）。
+        // 機器を使う現場を開いていて、まだ機器の一覧を取っていなければ取る（開始前の点検に出すため。#12）
+        let want_pick = *lock(&shared.pick) == Pick::Checking;
+        let want_devices = lock(&shared.devices).is_none()
+            && lock(&shared.venue)
+                .as_ref()
+                .is_some_and(|v| matches!(v.input, Input::Device { .. }));
+        if (want_pick || want_devices)
             && may_list(lock(&shared.status).as_ref()).is_ok()
             && !picking.swap(true, Ordering::SeqCst)
         {
             let shared = Arc::clone(&shared);
             let picking = Arc::clone(&picking);
             std::thread::spawn(move || {
-                pick_encoder(&shared);
+                if want_pick {
+                    pick_encoder(&shared);
+                }
+                if want_devices {
+                    let _one = lock(&shared.listing);
+                    list_now(&shared);
+                }
                 picking.store(false, Ordering::SeqCst);
             });
         }
@@ -852,7 +1022,6 @@ fn main() {
             start_all,
             start_output,
             stop_output,
-            stop_all,
             venue,
             open_venue,
             new_venue,
@@ -871,9 +1040,34 @@ fn main() {
                 ..Shared::default()
             });
             app.manage(Arc::clone(&shared));
+            let checking = Arc::clone(&shared);
+            std::thread::spawn(move || check_ffmpeg(&checking));
             std::thread::spawn(move || watch_sender(shared));
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Livecarrier could not start its window");
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let shared = Arc::clone(&window.state::<Arc<Shared>>());
+                if must_ask_before_closing(&shared) {
+                    api.prevent_close();
+                    let w = window.clone();
+                    ask_before_closing(window.app_handle(), &shared, move || {
+                        let _ = w.close();
+                    });
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("Livecarrier could not start its window")
+        .run(|app, event| {
+            // macOS の「終了」など、窓を閉じずにアプリを終えるとき
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                let shared = Arc::clone(&app.state::<Arc<Shared>>());
+                if code.is_none() && must_ask_before_closing(&shared) {
+                    api.prevent_exit();
+                    let a = app.clone();
+                    ask_before_closing(app, &shared, move || a.exit(0));
+                }
+            }
+        });
 }

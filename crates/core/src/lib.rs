@@ -5,6 +5,7 @@
 //! 送出の行のまとめ、同梱の FFmpeg の指紋（#8）、窓と送出役のやりとり（#43）、機器の一覧の読み取り（#9）、配信キーの保管の名前（#10）、配信先ごとの実測の速度と画面に出すもの（#11）を持つ。
 
 pub mod args;
+pub mod check;
 pub mod clock;
 pub mod devices;
 pub mod edit;

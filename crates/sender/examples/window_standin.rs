@@ -60,7 +60,7 @@ fn main() {
                             let outputs = livecarrier_core::profile::read(&profile)
                                 .map(|p| livecarrier_core::plan::enabled_ids(&p))
                                 .unwrap_or_default();
-                            let r = supervisor.start(profile, encoder, outputs);
+                            let r = supervisor.start(profile, encoder, None, outputs);
                             println!("standin: start -> {r:?}");
                         }
                         started = true;

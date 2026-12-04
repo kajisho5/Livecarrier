@@ -8,7 +8,10 @@
 //! - 文は言葉を持たない。画面が英語・日本語に直す（設計書 9.4）
 
 use crate::args::VideoEncoder;
+use crate::check::{pre_start, Fingerprint};
 use crate::clock::jst_hm;
+use crate::devices::Devices;
+use crate::edit::Check;
 use crate::ipc::{Awake, CaptureView, DestinationView, StateView, Status};
 use crate::plan::enabled_outputs;
 use crate::profile::{self, Input, Output, Profile, Protocol, Slot};
@@ -35,6 +38,8 @@ pub struct Screen {
     pub rows: Vec<Row>,
     /// スリープを防げているか（#12）。送っているあいだだけ `Off` 以外になる。
     pub awake: Awake,
+    /// 開始前の点検（#12。見本 L3 の左下）。送っていないときで、現場ファイルを開いているときだけ出す。
+    pub checks: Vec<Check>,
 }
 
 /// 上の帯の、いまの状態。
@@ -59,7 +64,8 @@ pub enum Top {
 #[serde(rename_all = "snake_case")]
 pub enum ScreenAction {
     StartAll,
-    StopAll,
+    /// 送出中の本番ロック（見本 L1・L2）。設定と入力を変えられない。止めるのは配信先ごとの長押し（#12）。
+    Locked,
 }
 
 /// 印（`DESIGN.md` 6章）。
@@ -279,6 +285,10 @@ pub struct Facts<'a> {
     pub keys: &'a HashMap<String, Key>,
     /// このPCで使う圧縮の部品を試した結果。
     pub encoder: Pick,
+    /// 最後に取った機器の一覧。まだ取っていなければ `None`。
+    pub devices: Option<&'a Devices>,
+    /// 同梱の FFmpeg の指紋を確かめた結果。
+    pub ffmpeg: &'a Fingerprint,
 }
 
 /// 画面に出すものを決める。
@@ -289,7 +299,7 @@ pub fn decide(f: &Facts) -> Screen {
     if status.destinations.is_empty() {
         let top = match f.venue {
             None => Top::NoVenue,
-            Some(p) if ready(p, f) => Top::Ready,
+            Some(p) if pre_start(p, f.devices, f.keys, f.encoder, f.ffmpeg).passed() => Top::Ready,
             Some(_) => Top::NotReady,
         };
         return idle(f, top, true);
@@ -297,12 +307,22 @@ pub fn decide(f: &Facts) -> Screen {
     sending(status, f)
 }
 
-/// 始められるか。送出役が答えていて、圧縮の部品が決まっていて、「使う」配信先が1つ以上あり、そのキーが全部入っている。
-fn ready(p: &Profile, f: &Facts) -> bool {
-    let outputs = enabled_outputs(p);
-    matches!(f.encoder, Pick::Chosen(_))
-        && !outputs.is_empty()
-        && outputs.iter().all(|o| key_of(f, o) == Key::Saved)
+/// 配信先の停止で何を止めるか（#12）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopWhat {
+    /// その配信先だけ。
+    Output,
+    /// 取り込み・圧縮も含めてすべて。送っている配信先がこれだけのとき。
+    All,
+}
+
+/// 送出中は上の帯に「すべて停止」を置かない（見本 L1・L2 は本番ロックの印だけ）。
+/// そのかわり、送っている最後の配信先を止めたら、取り込み・圧縮も止めて送出を終える。
+pub fn stop_what(status: &Status, output_id: &str) -> StopWhat {
+    match &status.session {
+        Some(s) if s.outputs.iter().all(|id| id == output_id) => StopWhat::All,
+        _ => StopWhat::Output,
+    }
 }
 
 fn key_of(f: &Facts, o: &Output) -> Key {
@@ -312,6 +332,9 @@ fn key_of(f: &Facts, o: &Output) -> Key {
 /// 送っていないとき（または送出役の答えがないとき）。行は開いている現場ファイルから作る。
 fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
     let action = (top == Top::Ready).then_some(ScreenAction::StartAll);
+    let pre = f
+        .venue
+        .map(|p| pre_start(p, f.devices, f.keys, f.encoder, f.ffmpeg));
     let rows = f
         .venue
         .map(|p| {
@@ -319,8 +342,9 @@ fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
                 .into_iter()
                 .map(|o| {
                     let key = key_of(f, o);
-                    let can_start =
-                        sender_known && matches!(f.encoder, Pick::Chosen(_)) && key == Key::Saved;
+                    // 配信先を1つだけ始めるときも、取り込み・圧縮の部品・FFmpeg の点検は通っていること
+                    let can_start = sender_known
+                        && pre.as_ref().is_some_and(|r| r.passes_for(p, f.keys, &o.id));
                     Row {
                         id: o.id.clone(),
                         label: o.label.clone(),
@@ -354,6 +378,7 @@ fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
         trunk: Line::Idle,
         rows,
         awake: Awake::Off,
+        checks: pre.map(|r| r.checks).unwrap_or_default(),
     }
 }
 
@@ -394,13 +419,14 @@ fn sending(status: &Status, f: &Facts) -> Screen {
     Screen {
         venue: session.map(|s| s.profile_name.clone()),
         top,
-        action: (!stopping).then_some(ScreenAction::StopAll),
+        action: (!stopping).then_some(ScreenAction::Locked),
         input: profile.as_ref().map(input_view),
         compress: encoder.into(),
         return_video: profile.as_ref().map(return_view),
         trunk,
         rows,
         awake: status.awake,
+        checks: Vec::new(),
     }
 }
 
@@ -491,7 +517,38 @@ pub(crate) fn fps_text(num: u32, den: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devices::{AudioDevice, DeviceId, Format, Listed, Mode, VideoDevice};
     use crate::ipc::Session;
+    use std::sync::LazyLock;
+
+    /// 現場ファイルの機器が1つずつ見つかった一覧（Windows）。
+    static FOUND: LazyLock<Devices> = LazyLock::new(|| Devices {
+        video: Listed::Known(vec![VideoDevice {
+            name: "Delta Capture 4K".into(),
+            id: DeviceId::Dshow {
+                alternative_name: "@device_pnp_a".into(),
+            },
+            also_audio: false,
+            screen: false,
+            modes: Listed::Known(vec![Mode {
+                format: Format::PixelFormat("yuyv422".into()),
+                pin: None,
+                min_width: 1920,
+                min_height: 1080,
+                max_width: 1920,
+                max_height: 1080,
+                min_fps: 59.94,
+                max_fps: 59.94,
+            }]),
+        }]),
+        audio: Listed::Known(vec![AudioDevice {
+            name: "Nimbus Audio 8".into(),
+            id: DeviceId::Dshow {
+                alternative_name: "@device_cm_b".into(),
+            },
+        }]),
+        unclear: Vec::new(),
+    });
 
     const PROFILE: &str = r#"{
       "format": 1,
@@ -548,6 +605,7 @@ mod tests {
                 profile_name: "サンプル会場A".into(),
                 profile: PROFILE.into(),
                 encoder: "h264_nvenc".into(),
+                devices: None,
                 outputs: vec!["a".into(), "b".into(), "c".into()],
             }),
             on_air_sec: Some(4368),
@@ -566,6 +624,8 @@ mod tests {
             venue: Some(&p),
             keys: &k,
             encoder: Pick::Chosen(VideoEncoder::Nvenc),
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.top, Top::Unknown);
         assert_eq!(s.action, None);
@@ -581,6 +641,8 @@ mod tests {
             venue: None,
             keys: &k,
             encoder: Pick::Chosen(VideoEncoder::Nvenc),
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.top, Top::NoVenue);
         assert_eq!(s.action, None);
@@ -598,6 +660,8 @@ mod tests {
             venue: Some(&p),
             keys: &saved,
             encoder: Pick::Chosen(VideoEncoder::Nvenc),
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.top, Top::Ready);
         assert_eq!(s.action, Some(ScreenAction::StartAll));
@@ -622,6 +686,8 @@ mod tests {
                 venue: Some(&p),
                 keys: &saved,
                 encoder: pick,
+                devices: Some(&FOUND),
+                ffmpeg: &Fingerprint::Matched,
             });
             assert_eq!(s.top, Top::NotReady);
             assert_eq!(s.compress, pick.into());
@@ -641,6 +707,8 @@ mod tests {
             venue: Some(&p),
             keys: &k,
             encoder: Pick::Chosen(VideoEncoder::Nvenc),
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.top, Top::NotReady);
         assert_eq!(s.action, None);
@@ -680,9 +748,11 @@ mod tests {
             venue: None,
             keys: &k,
             encoder: Pick::Checking,
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.top, Top::OnAir { seconds: 4368 });
-        assert_eq!(s.action, Some(ScreenAction::StopAll));
+        assert_eq!(s.action, Some(ScreenAction::Locked));
         assert_eq!(s.venue.as_deref(), Some("サンプル会場A"));
         assert_eq!(s.compress, Compress::Chosen { label: "NVENC" });
         assert_eq!(s.trunk, Line::Flowing);
@@ -716,6 +786,8 @@ mod tests {
             venue: None,
             keys: &k,
             encoder: Pick::Checking,
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.rows[0].mark, Mark::Ok);
         assert_eq!(s.rows[1].mark, Mark::Retrying);
@@ -749,6 +821,8 @@ mod tests {
             venue: None,
             keys: &k,
             encoder: Pick::Checking,
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.rows[0].detail, Detail::KeyRejected);
         assert_eq!(s.rows[1].detail, Detail::CouldNotStart);
@@ -774,6 +848,8 @@ mod tests {
             venue: None,
             keys: &k,
             encoder: Pick::Checking,
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.trunk, Line::Retrying);
         assert_eq!(s.rows[0].reach, Line::Retrying);
@@ -790,6 +866,8 @@ mod tests {
             venue: None,
             keys: &k,
             encoder: Pick::Checking,
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(s.top, Top::Stopping);
         assert_eq!(s.action, None);
@@ -807,6 +885,8 @@ mod tests {
             venue: Some(&p),
             keys: &k,
             encoder: Pick::Checking,
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         assert_eq!(idle.awake, Awake::Off);
         for said in [Awake::Held, Awake::Failed] {
@@ -817,9 +897,27 @@ mod tests {
                 venue: None,
                 keys: &k,
                 encoder: Pick::Checking,
+                devices: Some(&FOUND),
+                ffmpeg: &Fingerprint::Matched,
             });
             assert_eq!(s.awake, said);
         }
+    }
+
+    #[test]
+    fn stopping_the_last_destination_stops_everything() {
+        let mut st = on_air(vec![
+            dest("a", StateView::Sending),
+            dest("b", StateView::Sending),
+        ]);
+        st.session.as_mut().unwrap().outputs = vec!["a".into(), "b".into()];
+        assert_eq!(stop_what(&st, "a"), StopWhat::Output);
+        st.session.as_mut().unwrap().outputs = vec!["b".into()];
+        assert_eq!(stop_what(&st, "b"), StopWhat::All);
+        // 送っていない配信先を止めるよう言われても、送っているものは止めない
+        assert_eq!(stop_what(&st, "a"), StopWhat::Output);
+        st.session = None;
+        assert_eq!(stop_what(&st, "a"), StopWhat::Output);
     }
 
     #[test]
@@ -841,6 +939,8 @@ mod tests {
             venue: Some(&p),
             keys: &k,
             encoder: Pick::Chosen(VideoEncoder::MediaFoundation),
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
         });
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["top"]["kind"], "ready");
