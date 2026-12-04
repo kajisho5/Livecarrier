@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo/logo-on-dark.png" alt="Livecarrier" height="80"></p>
+
 # Livecarrier
 
 Send-only live streaming. A fixed, tested FFmpeg build is bundled; Livecarrier takes one input and carries it to your destinations — main, backup and simulcast — and shows you what you are sending next to what actually arrived.
