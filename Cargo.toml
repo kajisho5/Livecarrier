@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "src-tauri"]
-# 窓の部品（WebView）がない環境でも、中核だけは組み立ててテストできるようにする
-default-members = ["crates/core"]
+members = ["crates/core", "crates/sender", "src-tauri"]
+# 窓の部品（WebView）がない環境でも、中核と送出役は組み立ててテストできるようにする
+default-members = ["crates/core", "crates/sender"]
 
 [workspace.package]
 version = "0.0.1"

@@ -224,3 +224,137 @@ impl Destination {
         }
     }
 }
+
+/// 取り込み・圧縮の処理の状態（#8）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureState {
+    /// 動かしていない。
+    Stopped,
+    /// 動いている。
+    Running,
+    /// 止まって、立ち上げ直すのを待っている。
+    Restarting,
+    /// 起動できなかった。
+    Failed,
+}
+
+/// 取り込み・圧縮の処理。止まったら、つなぎ直しと同じ待ち時間（[`crate::retry`]）のあとに立ち上げ直す。
+/// 30 秒続けて動けたら、待ち時間を 1 秒に戻す。止めるのは利用者だけ。
+///
+/// 立ち上げ直しても失敗し続けるときに予備の方式へ切り替えるのは #44 で足す。
+#[derive(Debug, Clone)]
+pub struct Capture {
+    state: CaptureState,
+    wanted: bool,
+    running: bool,
+    killing: bool,
+    backoff: Backoff,
+    respawn_at: Option<Duration>,
+    started_at: Duration,
+}
+
+impl Default for Capture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Capture {
+    pub fn new() -> Self {
+        Self {
+            state: CaptureState::Stopped,
+            wanted: false,
+            running: false,
+            killing: false,
+            backoff: Backoff::new(),
+            respawn_at: None,
+            started_at: Duration::ZERO,
+        }
+    }
+
+    pub fn state(&self) -> CaptureState {
+        self.state
+    }
+
+    pub fn respawn_at(&self) -> Option<Duration> {
+        self.respawn_at
+    }
+
+    fn spawn(&mut self, now: Duration) -> Option<Action> {
+        self.running = true;
+        self.killing = false;
+        self.respawn_at = None;
+        self.started_at = now;
+        self.state = CaptureState::Running;
+        Some(Action::Spawn)
+    }
+
+    /// 利用者が始めた。
+    pub fn start(&mut self, now: Duration) -> Option<Action> {
+        if self.wanted {
+            return None;
+        }
+        self.wanted = true;
+        self.backoff.reset();
+        if self.running {
+            self.respawn_at = Some(now);
+            self.state = CaptureState::Restarting;
+            return None;
+        }
+        self.spawn(now)
+    }
+
+    /// 利用者が止めた。
+    pub fn stop(&mut self, _now: Duration) -> Option<Action> {
+        self.wanted = false;
+        self.state = CaptureState::Stopped;
+        self.respawn_at = None;
+        if self.running && !self.killing {
+            self.killing = true;
+            Some(Action::Kill)
+        } else {
+            None
+        }
+    }
+
+    /// 処理を起動できなかった。
+    pub fn spawn_failed(&mut self, _now: Duration) {
+        self.running = false;
+        self.killing = false;
+        if self.wanted {
+            self.wanted = false;
+            self.state = CaptureState::Failed;
+        }
+    }
+
+    /// 処理が終わった。
+    pub fn exited(&mut self, now: Duration) -> Option<Action> {
+        self.running = false;
+        self.killing = false;
+        if !self.wanted {
+            self.state = CaptureState::Stopped;
+            return None;
+        }
+        if self.respawn_at.is_some() {
+            // 止めている途中に、利用者がもう一度始めた
+            return self.spawn(now);
+        }
+        if now.saturating_sub(self.started_at) >= RESET_AFTER {
+            self.backoff.reset();
+        }
+        self.state = CaptureState::Restarting;
+        self.respawn_at = Some(now + self.backoff.next_delay());
+        None
+    }
+
+    /// 時間が進んだ。
+    pub fn tick(&mut self, now: Duration) -> Option<Action> {
+        if self.running {
+            return None;
+        }
+        match self.respawn_at {
+            Some(at) if self.wanted && now >= at => self.spawn(now),
+            _ => None,
+        }
+    }
+}

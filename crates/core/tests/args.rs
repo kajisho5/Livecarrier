@@ -33,13 +33,7 @@ fn strs(v: &[String]) -> Vec<&str> {
     v.iter().map(String::as_str).collect()
 }
 
-const HEAD: [&str; 5] = [
-    "-hide_banner",
-    "-nostdin",
-    "-nostats",
-    "-progress",
-    "pipe:1",
-];
+const HEAD: [&str; 4] = ["-hide_banner", "-nostats", "-progress", "pipe:1"];
 
 fn encode_tail(encoder: &str) -> Vec<&str> {
     vec![
@@ -407,6 +401,6 @@ fn capture_line_has_nothing_to_hide() {
     // 伏せても形が変わらない（キーがないので、余計に伏せていない）
     assert_eq!(
         line.redacted().as_str(),
-        "-hide_banner -nostdin -nostats -progress pipe:1 -f dshow -video_size 1920x1080 -framerate 60000/1001 -i \"video=Delta Capture 4K:audio=Nimbus Audio 8\" -map 0:v -map 0:a -c:v h264_nvenc -pix_fmt nv12 -b:v 6000k -g 120 -c:a aac -b:a 160k -ar 48000 -ac 2 -f tee [f=mpegts:onfail=ignore]udp://127.0.0.1:40100?pkt_size=1316"
+        "-hide_banner -nostats -progress pipe:1 -f dshow -video_size 1920x1080 -framerate 60000/1001 -i \"video=Delta Capture 4K:audio=Nimbus Audio 8\" -map 0:v -map 0:a -c:v h264_nvenc -pix_fmt nv12 -b:v 6000k -g 120 -c:a aac -b:a 160k -ar 48000 -ac 2 -f tee [f=mpegts:onfail=ignore]udp://127.0.0.1:40100?pkt_size=1316"
     );
 }

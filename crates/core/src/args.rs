@@ -27,6 +27,19 @@ pub enum Os {
     MacOs,
 }
 
+impl Os {
+    /// このプログラムを組み立てた OS。Windows と macOS のほかは `None`。
+    pub fn current() -> Option<Self> {
+        if cfg!(windows) {
+            Some(Self::Windows)
+        } else if cfg!(target_os = "macos") {
+            Some(Self::MacOs)
+        } else {
+            None
+        }
+    }
+}
+
 /// 映像の圧縮の部品（設計書 5.3）。どれを使うかは開始前の点検で決める（#12）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoEncoder {
@@ -46,6 +59,20 @@ impl VideoEncoder {
             Self::MediaFoundation => "h264_mf",
             Self::VideoToolbox => "h264_videotoolbox",
         }
+    }
+
+    /// 全部の部品。
+    pub const ALL: [VideoEncoder; 5] = [
+        Self::Nvenc,
+        Self::Qsv,
+        Self::Amf,
+        Self::MediaFoundation,
+        Self::VideoToolbox,
+    ];
+
+    /// FFmpeg での名前から部品を引く。知らない名前なら `None`。
+    pub fn from_ffmpeg_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.ffmpeg_name() == name)
     }
 
     pub fn os(self) -> Os {
@@ -80,17 +107,18 @@ fn s(v: &str) -> String {
 }
 
 /// どの行にも付ける頭。進み具合は標準出力に出させる（#7 で読む）。
+///
+/// 標準入力は読ませる（`-nostdin` を付けない）。止めるときに `q` を送って穏やかに終わらせるため（#8）。
+/// 標準入力は送出役がつないだパイプで、`q` のほかは書かない。
 fn head() -> Vec<String> {
-    [
-        "-hide_banner",
-        "-nostdin",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-    ]
-    .map(s)
-    .to_vec()
+    ["-hide_banner", "-nostats", "-progress", "pipe:1"]
+        .map(s)
+        .to_vec()
 }
+
+/// FFmpeg に穏やかに終わってもらうために、標準入力へ書くもの（#8）。
+/// FFmpeg 8.1.4 の `fftools/ffmpeg.c` は、標準入力から `q` を受けると出力を閉じて終わる。
+pub const QUIT: &[u8] = b"q";
 
 /// キーフレームの間隔（コマ数）。コマの速さ × 秒 を四捨五入する（59.94 コマ × 2 秒 → 120）。
 pub fn gop_frames(profile: &Profile) -> u64 {

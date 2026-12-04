@@ -86,12 +86,17 @@
 | @fontsource/ibm-plex-sans | 5.3.0 | https://www.npmjs.com/package/@fontsource/ibm-plex-sans （2026-12-04 確認） |
 | @fontsource/ibm-plex-sans-condensed | 5.3.0 | https://www.npmjs.com/package/@fontsource/ibm-plex-sans-condensed （2026-12-04 確認） |
 | @fontsource/ibm-plex-sans-jp | 5.3.1 | https://www.npmjs.com/package/@fontsource/ibm-plex-sans-jp （2026-12-04 確認） |
+| sha2 | 0.11.3 | https://crates.io/crates/sha2 （2026-12-04 確認）。送出役が同梱の FFmpeg の指紋を照らす |
+| libc | 0.2.191 | https://crates.io/crates/libc （2026-12-04 確認）。macOS の送出役だけで使う |
+| windows-sys | 0.61.2 | https://crates.io/crates/windows-sys （2026-12-04 確認）。Windows の送出役だけで使う。最新は 0.101.0 だが、Tauri などほかの部品がすでに 0.61.2 を使っているので、同じものを使う |
 
 crates.io と npm を根拠にした行は、その日にそれぞれの登録先で最新の安定バージョンだったもの。土台（イシュー #4）で `package.json` と `Cargo.lock` に固定した。
 
-未確認：`tauri-plugin-shell`（FFmpeg の起動に使う）と、鍵の保管に使う部品の最新バージョン。土台では使わないので、使うイシュー（#8、#10）で公式を確認して固定する。
+`tauri-plugin-shell` は使わない。FFmpeg は送出役が Rust の標準ライブラリで起動する（10章）。
 
-FFmpeg の同梱のしかた：Tauri の `bundle.externalBin` に登録し、ファイル名の末尾にOSごとの名前を付ける（https://v2.tauri.app/develop/sidecar/ ）。
+未確認：鍵の保管に使う部品の最新バージョン。使うイシュー（#10）で公式を確認して固定する。
+
+FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登録し、ファイル名の末尾にOSごとの名前を付ける（https://v2.tauri.app/develop/sidecar/ ）。組み立てのとき、Tauri はこの2つをアプリの実行ファイルと同じフォルダに置く。
 
 ## 5. FFmpeg
 
@@ -282,7 +287,8 @@ FFmpeg の同梱のしかた：Tauri の `bundle.externalBin` に登録し、フ
 
 行は引数の並びで持ち、シェルを通さない。入れる設定はM0 の検証で動いたものと、公式の文書に書かれたものだけにする。
 
-- どの行にも `-hide_banner -nostdin -nostats -progress pipe:1` を付ける。進み具合は標準出力から読む（#7）。
+- どの行にも `-hide_banner -nostats -progress pipe:1` を付ける。進み具合は標準出力から読む（#7）。
+- `-nostdin` は付けない。止めるときは標準入力に `q` を書いて閉じ、FFmpeg に自分で終わらせる。3 秒たっても終わらなければ強制終了する（#8）。根拠：FFmpeg 8.1.4 の `fftools/ffmpeg.c` は標準入力の `q` で終わる。
 - 取り込み・圧縮の行
   - テスト信号：`testsrc2`（大きさと速さは現場ファイルの値）と 1000 Hz の `sine`。どちらも `-re` で実時間にする。
   - キャプチャ機器：Windows は `-f dshow -i video=映像の名前:audio=音声の名前`、macOS は `-f avfoundation -i 映像の名前:音声の名前`。機器には現場ファイルの大きさと速さを `-video_size` と `-framerate` で頼む。合わない機器なら始まらない。縮めたり速さを変えたりして、推測で合わせることはしない。
@@ -393,15 +399,39 @@ crates/core      判断のすべて。OSに依らずテストできる
   devices        機器一覧の出力の読み取り（Windows・macOS）
   detect         無音・静止・黒味の判定
   log            記録
-src-tauri        窓、FFmpeg の起動・停止・見張り、鍵の保管
+  plan           送出のまとめ（現場ファイルから、取り込みの行と配信先ごとの送り出しの行を作る）
+  ipc            窓と送出役のやりとりの決まり
+  link           窓の側の判断（送出役が立ち上がり直したら送り直す、途切れた秒数）
+  pinned         同梱の FFmpeg の指紋（ffmpeg/PINNED.md と同じ値）
+  clock          記録に付ける日本時間
+crates/sender    送出役。FFmpeg の起動・停止・見張り、つなぎ直し。窓とは別の処理
+src-tauri        窓。送出役につなぎ、落ちたら立ち上げ直す。鍵の保管
 src              画面（React）
 ffmpeg           組み立て方と固定の記録
 docs             設計書、検証の記録、リリースノート
 ```
 
-状態の持ち方：正は Rust 側（`src-tauri`）。画面は受け取って描くだけで、判断しない。
+状態の持ち方：正は送出役。窓は送出役から受け取り、画面は窓から受け取って描くだけで、判断しない。
 
-窓と送出役を別の処理に分ける（7.7、#43）。送出役の置き場所は #43 で決めて、ここに書く。
+### 10.1 窓と送出役（#43、2026-12-04 に決定）
+
+窓と送出役を別の処理に分ける（7.7）。
+
+- 送出役は別の小さな実行ファイル（`livecarrier-sender`）にして、FFmpeg と同じようにアプリに同梱する（4章）。窓は起動したら送出役につなぐ。動いていなければ、窓とは別の処理として起動する。窓が落ちても、送出役は動き続ける
+- 窓と送出役は、同じ PC の中だけの通信でやりとりする。1行に1つの JSON で、窓が頼みを書き、送出役が答えを書く（`crates/core/src/ipc.rs`）。窓は 0.5 秒ごとに状態を聞く。5 秒答えがなければ、送出役が見えなくなったとみなす
+  - Windows：名前付きパイプ。ほかの PC からの接続は断り、使えるのはいまの利用者と OS だけにする。窓は、つないだ先が同梱の送出役か実行ファイルの場所で確かめる
+  - macOS：Unix ドメインソケット。いまの利用者だけが使えるフォルダ（`$TMPDIR/com.seventhwell.livecarrier`）に置く。フォルダの持ち主と権限が違えば使わない
+- 送出役は1人の利用者につき1つだけ動く。2つ目は起動してもすぐ終わる
+- つながっている窓がなく、送ってもいない状態が 10 秒続いたら、送出役は終わる。送っているあいだは終わらない
+- 送出役が落ちたときに FFmpeg を残さない
+  - Windows：送出役は起動してすぐ、自分を「閉じたら中の処理をまとめて止める」ジョブオブジェクトに入れる。FFmpeg も同じジョブに入るので、送出役が消えると FFmpeg も止まる
+  - macOS：FFmpeg は見張り役（送出役の実行ファイルを `--guard` で起動したもの）を通して起動する。見張り役は、送出役が消えて標準入力が閉じたら FFmpeg に `q` を書き、3 秒で終わらなければ強制終了する。送出役は起動したとき、前の送出役が残した FFmpeg がないかを控えから探し、同梱の FFmpeg と同じ実行ファイルのときだけ止める
+- 送出役が落ちたら、窓が送出役を立ち上げ直す。送っていた途中なら、同じ現場ファイルでもう一度始めるよう頼み、途切れた時刻と秒数を記録に残す（`crates/core/src/link.rs`）
+- 配信キーは送出役が鍵の保管場所から読む。窓とのあいだでは渡さない。現場ファイルにはキーを書かない（6章）ので、窓が送る現場ファイルにもキーは入らない
+- 送出役は始める前に同梱の FFmpeg の指紋を `ffmpeg/PINNED.md` の値と照らす。違えば始めない。Mac のアプリは組み立てのときに FFmpeg の署名が付け直されて指紋が変わるので、いまは始められない。照らし方は #53 で決める
+- 窓なしで送出役を操作する手段（コマンドなど）は作らない
+- スリープ防止は #12、閉じるときの確認は #12、記録の形は #13 で作る。それまでは、窓を閉じても送出役は送り続ける
+- 根拠：https://learn.microsoft.com/windows/win32/procthread/job-objects 、https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-createnamedpipea 、https://learn.microsoft.com/windows/win32/ipc/named-pipe-security-and-access-rights 、https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getnamedpipeserverprocessid （2026-12-04 確認）
 
 ## 11. 確かめ方
 
