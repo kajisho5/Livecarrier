@@ -1,0 +1,2 @@
+# Python が読み込んだときに自動で作るキャッシュ（scripts/verify/）
+__pycache__/
