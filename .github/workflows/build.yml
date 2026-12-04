@@ -83,8 +83,6 @@ jobs:
       - name: Get the pinned FFmpeg
         # このリポジトリのリリース（ffmpeg/PINNED.md の「長く置く場所」）から取り、指紋を照らす（#52）
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: ffmpeg/fetch-pinned.sh ${{ matrix.target }} build/ffmpeg
       - name: Put the sender and FFmpeg where the app bundles them
         shell: bash
@@ -197,8 +195,6 @@ jobs:
       - name: Get the pinned FFmpeg
         # このリポジトリのリリース（ffmpeg/PINNED.md の「長く置く場所」）から取り、指紋を照らす（#52）
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: ffmpeg/fetch-pinned.sh ${{ matrix.target }} build/ffmpeg
       - name: Build the sender and the window stand-in
         # test-keys：試験用の配信キーを環境変数から読む。この確認のためだけに付け、アプリには付けない
@@ -246,9 +242,126 @@ jobs:
           path: build/sender-e2e
           if-no-files-found: error
 
+  mac-signed:
+    name: Sign and notarize the macOS app
+    # Developer ID の証明書で署名し、Apple の公証を通す（#20）。kajisho5/runway の共通の手順を使い、
+    # Apple の鍵は runway が配ったこのリポジトリの Secrets を使う。よそのリポジトリからのプルリクエストには
+    # Secrets が渡らないので、そのときは行わない。kajisho5/Livecanary と同じ形
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: kajisho5/runway/.github/workflows/mac-notarize.yml@main
+    with:
+      name: Livecarrier
+      # 同梱の FFmpeg は Apple シリコン向けだけを固定している（ffmpeg/PINNED.md）ので、アプリも Apple シリコン向けだけを作る。
+      # 送出役と FFmpeg は app の macOS と同じ置き方で入れる。中の実行ファイルも runway が署名し直す
+      build: >-
+        ffmpeg/fetch-pinned.sh macos-arm64 build/ffmpeg &&
+        cargo build --release -p livecarrier-sender &&
+        triple=$(rustc -vV | sed -n 's/^host: //p') &&
+        cp target/release/livecarrier-sender "src-tauri/binaries/livecarrier-sender-$triple" &&
+        cp build/ffmpeg/ffmpeg "src-tauri/binaries/ffmpeg-$triple" &&
+        chmod +x src-tauri/binaries/*-"$triple" &&
+        npm ci &&
+        npx tauri build --bundles app
+      products: target/release/bundle/macos/Livecarrier.app
+      app_link: true
+    secrets: inherit
+
+  mac-check:
+    name: Check the signed macOS app as a downloaded one
+    needs: mac-signed
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Livecarrier-notarized
+          path: signed
+      - name: Check the signature and the notarization
+        run: |
+          set -euxo pipefail
+          dmg=$(ls signed/*.dmg)
+          # ブラウザで落としたものとして印を付け、人の Mac と同じ条件で確かめる
+          xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl -a -t open --context context:primary-signature -vv "$dmg"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$PWD/mnt"
+          test -L "$PWD/mnt/Applications"
+          ditto "$PWD/mnt/Livecarrier.app" /Applications/Livecarrier.app
+          hdiutil detach "$PWD/mnt"
+          app=/Applications/Livecarrier.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | tee sign.txt
+          grep -q '^Authority=Developer ID Application' sign.txt
+          grep -q 'runtime' sign.txt
+          spctl -a -t exec -vv "$app" 2>&1 | tee gatekeeper.txt
+          grep -q 'source=Notarized Developer ID' gatekeeper.txt
+          # 中の送出役と FFmpeg も、同じ証明書で署名され直している
+          for exe in livecarrier-sender ffmpeg; do
+            codesign -dv --verbose=4 "$app/Contents/MacOS/$exe" 2>&1 | tee "sign-$exe.txt"
+            grep -q '^Authority=Developer ID Application' "sign-$exe.txt"
+            grep -q 'runtime' "sign-$exe.txt"
+          done
+      - name: Start the signed app and check that it runs
+        run: |
+          # app の確認と同じ3つを、署名と公証を通したアプリで確かめる
+          version=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          expected="livecarrier: window ready (Livecarrier $version)"
+          connected="livecarrier: sender connected"
+          app=/Applications/Livecarrier.app
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          "$app/Contents/MacOS/$exe" >app.out 2>app.err &
+          pid=$!
+          for _ in $(seq 1 45); do
+            grep -qF "$expected" app.out 2>/dev/null && grep -qF "$connected" app.out 2>/dev/null && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 2
+          done
+          echo "--- stdout"; cat app.out || true
+          echo "--- stderr"; cat app.err || true
+          kill -0 "$pid" || { echo "the signed app exited on its own"; exit 1; }
+          grep -qF "$expected" app.out || { echo "the window never reached the signed app"; kill "$pid"; exit 1; }
+          grep -qF "$connected" app.out || { echo "the signed app never connected to the sender"; kill "$pid"; exit 1; }
+          sleep 15
+          kill -0 "$pid" || { echo "the signed app exited on its own after the window was ready"; exit 1; }
+          kill "$pid"
+          wait "$pid" 2>/dev/null || true
+          for _ in $(seq 1 30); do pgrep -x livecarrier-sender >/dev/null || break; sleep 1; done
+          pgrep -x livecarrier-sender && { echo "the sender is still running after the app quit"; exit 1; }
+          echo "the signed and notarized app starts, and reaches its sender"
+      - name: Check that the signed FFmpeg encodes
+        run: |
+          # 署名し直した FFmpeg が、強めた実行環境（hardened runtime）でも動いて符号化できる
+          /Applications/Livecarrier.app/Contents/MacOS/ffmpeg -hide_banner -nostdin \
+            -f lavfi -i testsrc2=size=1280x720:rate=30 -t 3 -c:v h264_videotoolbox -b:v 3000k -f null -
+      - name: Check that the signed sender accepts the signed FFmpeg
+        run: |
+          # 署名し直したあとも、送出役の照合（署名を除いた中身の指紋、#53）が通る。
+          # 配信キーはまだ保管できない（#10）ので「キーが入っていない」と断られれば、照合は通っている
+          cargo build --release -p livecarrier-sender --example window_standin
+          cat >profile.json <<'JSON'
+          {"format": 1, "name": "サンプル会場A 署名の確認", "role": "main", "input": {"kind": "test"},
+           "video": {"width": 1280, "height": 720, "fps": "30", "bitrate_kbps": 3000, "keyframe_sec": 2},
+           "audio": {"bitrate_kbps": 128, "sample_rate": 48000, "channels": 2},
+           "outputs": [{"id": "main", "slot": "main", "label": "Example Live メイン", "protocol": "srt",
+             "url": "srt://127.0.0.1:19460", "key_ref": "main", "enabled": true, "return_url": null}],
+           "monitor": {"silence_sec": 10, "freeze_sec": 10, "black_sec": 10, "audio_target_lufs": -24, "alarm_sound": true}}
+          JSON
+          target/release/examples/window_standin /Applications/Livecarrier.app/Contents/MacOS/livecarrier-sender profile.json h264_videotoolbox >standin.out 2>&1 &
+          pid=$!
+          for _ in $(seq 1 30); do grep -q "standin: start" standin.out && break; sleep 1; done
+          kill "$pid"; wait "$pid" 2>/dev/null || true
+          cat standin.out
+          grep "standin: start" standin.out | grep -q "KeyMissing" || { echo "the signed sender did not get past the FFmpeg check"; exit 1; }
+          echo "the signed sender accepted the signed FFmpeg"
+
   release:
     name: Release when the version is new
-    needs: [core, app, sender]
+    needs: [core, app, sender, mac-check]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -266,11 +379,17 @@ jobs:
           else
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
+      # Windows のインストーラーと、署名と公証を通した Mac のアプリ（署名を付け直しただけのものは出さない、#20）
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.version.outputs.new == 'true'
         with:
+          name: livecarrier-windows
           path: artifacts
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.version.outputs.new == 'true'
+        with:
+          name: Livecarrier-notarized
+          path: signed
       - name: Publish
         if: steps.version.outputs.new == 'true'
         env:
@@ -282,4 +401,7 @@ jobs:
           # 1.0 より前は試作として出す
           flag=""
           case "$VERSION" in 0.*) flag="--prerelease" ;; esac
+          # 名前は Tauri が付ける形にそろえる
+          mv signed/*.dmg "artifacts/Livecarrier_${VERSION}_aarch64.dmg"
+          ls -la artifacts
           gh release create "v$VERSION" artifacts/* --target "$GITHUB_SHA" --title "Livecarrier $VERSION" --notes-file "$notes" $flag
