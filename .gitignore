@@ -8,3 +8,7 @@ dist/
 src-tauri/gen/
 *.log
 .DS_Store
+
+# fix-layout-shift の測定で作られる動画と記録、ログインの保存（.claude/skills/fix-layout-shift）
+out/layout-shift/
+auth.json
