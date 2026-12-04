@@ -72,7 +72,7 @@ Planned versions:
 | 0.3.0 | Two-PC failover |
 | 1.0.0 | After tests with real capture devices and real destinations are on record |
 
-Not decided yet, and so not promised: screen capture and video-file input, the maximum number of simultaneous destinations, an optional automatic bitrate reduction on a poor line ([#25](https://github.com/kajisho5/Livecarrier/issues/25)), free or paid and the licence, and Windows code signing.
+Not decided yet, and so not promised: screen capture and video-file input, the maximum number of simultaneous destinations, an optional automatic bitrate reduction on a poor line ([#25](https://github.com/kajisho5/Livecarrier/issues/25)), and Windows code signing.
 
 ## How it is planned to work
 
@@ -107,7 +107,7 @@ If Livecanary is installed on the same PC, Livecarrier is planned to show its re
 
 ## Licence
 
-There is no licence file in this repository yet. Whether Livecarrier will be free or paid, and under which licence, has not been decided. Until a licence is added, please do not assume one.
+Livecarrier's own code is released under the [MIT Licence](LICENSE).
 
 The bundled FFmpeg is planned to be used under the LGPL (version 2.1 or later), with its source, build settings and licence text shipped next to the app.
 
