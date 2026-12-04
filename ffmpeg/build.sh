@@ -34,6 +34,9 @@ if [ -n "$(ls -A "$work")" ]; then
   exit 1
 fi
 
+# 組み立てた時刻を実行ファイルに入れない（毎回同じものができるようにする）
+export SOURCE_DATE_EPOCH
+
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 deps="$work/deps"
 mkdir -p "$deps/include" "$deps/lib/pkgconfig" "$out/licenses"
@@ -76,9 +79,9 @@ fi
 fetch_pinned srt "$SRT_REPO" "$SRT_TAG" "$SRT_COMMIT"
 srt_args=(-DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DENABLE_APPS=OFF -DENABLE_ENCRYPTION=OFF -DENABLE_STDCXX_SYNC=ON)
 if [ "$target" = windows-x86_64 ]; then
-  # libsrt は C++ の土台（libstdc++ など）の名前を srt.pc に書き出す。その中の libgcc_s は
+  # libsrt は C++ の実行時の部品（libstdc++ など）の名前を srt.pc に書き出す。その中の libgcc_s は
   # 「別のファイルに頼る」形のもので、1つにまとめる（-static）ときにぶつかる。
-  # 書き出しを止め、C++ の土台は FFmpeg の側で --extra-libs=-lstdc++ として渡す
+  # 書き出しを止め、C++ の実行時の部品は FFmpeg の側で --extra-libs=-lstdc++ として渡す
   srt_args+=(-DENABLE_CXX_DEPS=OFF)
 fi
 cmake -S "$work/srt" -B "$work/srt-build" "${cmake_common[@]}" "${srt_args[@]}"

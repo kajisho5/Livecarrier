@@ -19,7 +19,7 @@ Livecarrier に同梱する FFmpeg の記録。ここに書いたものだけを
 
 | 対象 | ファイル | SHA-256 |
 |---|---|---|
-| windows-x86_64 | ffmpeg.exe | `48a5d0f9f8db5239f65f69f59911d3d85f53b5cac221d4018e45f35b9b79a7c9` |
+| windows-x86_64 | ffmpeg.exe | `c4dd2ce577d013320643e9134244ebd2be4e447fdc8711141574f7abf7c8e830` |
 | macos-arm64 | ffmpeg | `42dfdcf4467ae20e63d2e88ccffcd149796264d3e04d8274f890b2fe0a7b9e40` |
 
 上の値は、固定した実行の成果物（`ffmpeg-windows-x86_64`、`ffmpeg-macos-arm64`）に入っている実行ファイルの値。
