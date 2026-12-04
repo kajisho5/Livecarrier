@@ -30,11 +30,18 @@ pub fn beside_this_exe(name: &str) -> io::Result<PathBuf> {
     Ok(dir.join(name))
 }
 
+/// macOS などの置き場の名前（`$TMPDIR` の中）。
+///
+/// アプリの識別子そのもの（`$TMPDIR/com.seventhwell.livecarrier`）は使わない。Mac のアプリとして起動すると、
+/// 送出役が用意する前に、その名前のフォルダがほかの人も読める権限で作られていた（#20 の署名したアプリの確認で分かった）。
+#[cfg(unix)]
+pub const RUNTIME_DIR_NAME: &str = "com.seventhwell.livecarrier.sender";
+
 /// 送出役の置き場（記録、FFmpeg の番号の控え、macOS のソケット）。いまの利用者だけが使える場所にする。
 ///
 /// - Windows：`%LOCALAPPDATA%\com.seventhwell.livecarrier\run`（利用者ごとのフォルダ）
-/// - macOS：`$TMPDIR/com.seventhwell.livecarrier`（`$TMPDIR` は利用者ごと）。持ち主がいまの利用者で、
-///   ほかの人が読み書きできないことを確かめる。違えば使わない
+/// - macOS：`$TMPDIR/com.seventhwell.livecarrier.sender`（`$TMPDIR` は利用者ごと、名前は [`RUNTIME_DIR_NAME`]）。
+///   持ち主がいまの利用者で、ほかの人が読み書きできないことを確かめる。違えば使わない
 pub fn runtime_dir() -> io::Result<PathBuf> {
     #[cfg(windows)]
     {
@@ -46,7 +53,7 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
     }
     #[cfg(unix)]
     {
-        let dir = std::env::temp_dir().join(APP_ID);
+        let dir = std::env::temp_dir().join(RUNTIME_DIR_NAME);
         private_dir(&dir)?;
         Ok(dir)
     }

@@ -323,6 +323,9 @@ jobs:
           done
           echo "--- stdout"; cat app.out || true
           echo "--- stderr"; cat app.err || true
+          # 一時フォルダの中の、このアプリの名前のフォルダ（送出役の置き場と、ほかが作るもの）
+          ls -la "${TMPDIR:-/tmp}" | grep seventhwell || true
+          ls -la "${TMPDIR:-/tmp}/com.seventhwell.livecarrier" || true
           kill -0 "$pid" || { echo "the signed app exited on its own"; exit 1; }
           grep -qF "$expected" app.out || { echo "the window never reached the signed app"; kill "$pid"; exit 1; }
           grep -qF "$connected" app.out || { echo "the signed app never connected to the sender"; kill "$pid"; exit 1; }
