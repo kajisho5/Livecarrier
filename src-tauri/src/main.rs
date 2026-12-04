@@ -18,9 +18,10 @@ use livecarrier_core::edit::{self, InputEdit, KeyChanges};
 use livecarrier_core::ipc::{KeyProblem, Moved, Refusal, Request, Response, Status};
 use livecarrier_core::pinned;
 use livecarrier_core::plan::enabled_ids;
-use livecarrier_core::profile::{self, Input, Problem, Profile};
+use livecarrier_core::profile::{self, Input, Problem, Profile, Video};
 use livecarrier_core::redact::StreamKey;
 use livecarrier_core::screen::{self, Facts, Key, Pick, Screen};
+use livecarrier_core::trial;
 use livecarrier_core::{APP_NAME, VERSION};
 use livecarrier_sender::client::{ask_once, Notice, Supervisor};
 use livecarrier_sender::hash::check_pinned;
@@ -64,6 +65,15 @@ struct Shared {
     may_close: AtomicBool,
     /// 本番の記録の置き場（#13）。用意できなければ `None`。
     records: Option<PathBuf>,
+    /// 開始前の試し圧縮の結果（#36）と、試したときの入力と画質。現場の入力か画質が変わったら出さない。
+    trial: Mutex<Option<Tried>>,
+}
+
+/// 試し圧縮をしたときの入力・画質と、その結果。
+struct Tried {
+    input: Input,
+    video: Video,
+    state: trial::State,
 }
 
 /// 送出中に窓を閉じる・終了するときに確かめる文（#12）。
@@ -832,6 +842,13 @@ fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
             )
         })
         .flatten();
+    // 試し圧縮の行は、いまの現場の入力と画質で試したものだけを出す
+    let trial = venue.as_ref().and_then(|v| {
+        lock(&shared.trial)
+            .as_ref()
+            .filter(|t| t.input == v.input && t.video == v.video)
+            .map(|t| trial::check(t.state, &v.video))
+    });
     screen::decide(&Facts {
         sender: status.as_ref(),
         venue: venue.as_ref(),
@@ -840,6 +857,7 @@ fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
         devices: devices.as_ref(),
         ffmpeg: &ffmpeg,
         canary: canary.as_ref(),
+        trial: trial.as_ref(),
     })
 }
 
@@ -917,7 +935,14 @@ async fn prepare(
             &shared.log,
             &format!("checked before starting: {}", marks.join(", ")),
         );
-        if passed {
+        if !passed {
+            return Err(OrderError::NotReady);
+        }
+        // 開始前の試し圧縮（#36）。送出役が何も送っていないことは上で確かめた。終わってから送出を始める
+        let Pick::Chosen(encoder) = pick else {
+            return Err(OrderError::NoEncoder);
+        };
+        if try_encoding(&shared, &venue, encoder, pre.picked.as_ref()) {
             Ok((outputs, pre.picked))
         } else {
             Err(OrderError::NotReady)
@@ -925,6 +950,49 @@ async fn prepare(
     })
     .await
     .map_err(|_| OrderError::NoSender)?
+}
+
+/// 開始前の試し圧縮をして、結果を画面の点検に出す（#36、設計書 7.5）。実時間で圧縮できたときだけ `true`。
+/// 機器の一覧を取る・部品を試すのと同じく、`listing` を持っているあいだに呼ぶ。
+fn try_encoding(
+    shared: &Shared,
+    venue: &Profile,
+    encoder: VideoEncoder,
+    picked: Option<&Picked>,
+) -> bool {
+    let set = |state| {
+        *lock(&shared.trial) = Some(Tried {
+            input: venue.input.clone(),
+            video: venue.video.clone(),
+            state,
+        });
+    };
+    set(trial::State::Running);
+    let outcome = match beside_this_exe(FFMPEG_EXE) {
+        Ok(ffmpeg) => {
+            let tried = livecarrier_sender::trial::run(&ffmpeg, venue, encoder, picked);
+            for l in &tried.stderr_tail {
+                record(&shared.log, &format!("trial encode: {l}"));
+            }
+            tried.outcome
+        }
+        Err(e) => {
+            record(&shared.log, &format!("cannot find FFmpeg: {e}"));
+            trial::Outcome::Unknown {
+                why: trial::Why::NotRun,
+            }
+        }
+    };
+    record(
+        &shared.log,
+        &format!(
+            "tried encoding {} with {}: {outcome:?}",
+            trial::quality(&venue.video),
+            encoder.ffmpeg_name()
+        ),
+    );
+    set(trial::State::Done(outcome));
+    matches!(outcome, trial::Outcome::Kept { .. })
 }
 
 /// 送出の最中に、配信先を1つ止める（画面では 1 秒の長押し）。

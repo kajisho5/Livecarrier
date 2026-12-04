@@ -192,6 +192,50 @@ pub fn capture(
         return Err(ArgsProblem::EncoderNotForOs);
     }
     check_ports(handoff_ports)?;
+    let mut args = input_and_encode(profile, os, encoder, picked)?;
+    let slaves: Vec<String> = handoff_ports
+        .iter()
+        .map(|p| {
+            format!("[f=mpegts:onfail=ignore]udp://{HANDOFF_HOST}:{p}?pkt_size={HANDOFF_PACKET}")
+        })
+        .collect();
+    args.extend([s("-f"), s("tee"), slaves.join("|")]);
+    Ok(CommandLine::new(args, Vec::new()))
+}
+
+/// 開始前の試し圧縮で圧縮する秒数（#36）。設計書 7.5 の検証で決めた値。
+pub const TRIAL_SECONDS: u32 = 7;
+
+/// 開始前の試し圧縮の行（#36、設計書 7.5）。取り込み・圧縮の行と同じ入力・部品・大きさ・コマ数・ビットレートで
+/// [`TRIAL_SECONDS`] 秒だけ圧縮し、出力は捨てる。受け渡しの口には何も送らない。
+/// 出力を捨てる `null` はコマを足したり落としたりしない（そのまま通す）ので、数えたコマは圧縮できたコマになる。
+pub fn trial(
+    profile: &Profile,
+    os: Os,
+    encoder: VideoEncoder,
+    picked: Option<&Picked>,
+) -> Result<CommandLine, ArgsProblem> {
+    if encoder.os() != os {
+        return Err(ArgsProblem::EncoderNotForOs);
+    }
+    let mut args = input_and_encode(profile, os, encoder, picked)?;
+    args.extend([
+        s("-t"),
+        TRIAL_SECONDS.to_string(),
+        s("-f"),
+        s("null"),
+        s("-"),
+    ]);
+    Ok(CommandLine::new(args, Vec::new()))
+}
+
+/// 頭、入力、圧縮の設定まで（取り込み・圧縮の行と試し圧縮の行で同じもの）。
+fn input_and_encode(
+    profile: &Profile,
+    os: Os,
+    encoder: VideoEncoder,
+    picked: Option<&Picked>,
+) -> Result<Vec<String>, ArgsProblem> {
     let v = &profile.video;
     let a = &profile.audio;
     let size = format!("{}x{}", v.width, v.height);
@@ -265,14 +309,7 @@ pub fn capture(
         s("-ac"),
         a.channels.to_string(),
     ]);
-    let slaves: Vec<String> = handoff_ports
-        .iter()
-        .map(|p| {
-            format!("[f=mpegts:onfail=ignore]udp://{HANDOFF_HOST}:{p}?pkt_size={HANDOFF_PACKET}")
-        })
-        .collect();
-    args.extend([s("-f"), s("tee"), slaves.join("|")]);
-    Ok(CommandLine::new(args, Vec::new()))
+    Ok(args)
 }
 
 fn check_ports(ports: &[u16]) -> Result<(), ArgsProblem> {

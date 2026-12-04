@@ -505,3 +505,31 @@ fn capture_line_has_nothing_to_hide() {
         format!("-hide_banner -nostats -progress pipe:1 -f dshow -video_size 1920x1080 -framerate 60000/1001 -i video={v}:audio={a} -map 0:v -map 0:a -c:v h264_nvenc -pix_fmt nv12 -b:v 6000k -g 120 -c:a aac -b:a 160k -ar 48000 -ac 2 -f tee [f=mpegts:onfail=ignore]udp://127.0.0.1:40100?pkt_size=1316")
     );
 }
+
+#[test]
+fn trial_line_is_the_capture_line_sent_nowhere() {
+    // 開始前の試し圧縮（#36）：取り込み・圧縮の行と同じ入力・圧縮の設定で、決めた秒数だけ圧縮して捨てる
+    let p = design_sample();
+    for (os, enc, picked) in [
+        (Os::Windows, VideoEncoder::MediaFoundation, windows_picked()),
+        (Os::MacOs, VideoEncoder::VideoToolbox, macos_picked()),
+    ] {
+        let capture = args::capture(&p, os, enc, Some(&picked), &[40100, 40101]).unwrap();
+        let trial = args::trial(&p, os, enc, Some(&picked)).unwrap();
+        let capture = strs(capture.args_for_spawn());
+        let trial = strs(trial.args_for_spawn());
+        let shared = capture.len() - 3;
+        assert_eq!(trial[..shared], capture[..shared]);
+        let seconds = args::TRIAL_SECONDS.to_string();
+        assert_eq!(trial[shared..], ["-t", seconds.as_str(), "-f", "null", "-"]);
+        assert!(!trial.iter().any(|a| a.contains("udp://")));
+    }
+    assert_eq!(
+        args::trial(&p, Os::MacOs, VideoEncoder::MediaFoundation, None),
+        Err(ArgsProblem::EncoderNotForOs)
+    );
+    assert_eq!(
+        args::trial(&p, Os::Windows, VideoEncoder::MediaFoundation, None),
+        Err(ArgsProblem::DeviceNotPicked)
+    );
+}

@@ -137,6 +137,15 @@ const CANARY: Record<string, Check> = {
   },
 };
 
+/** 開始前の試し圧縮の行（#36）。 */
+const TRIAL: Record<string, Check> = {
+  running: { mark: "unknown", say: { kind: "trial_running", quality: "1080p 59.94" } },
+  kept: { mark: "ok", say: { kind: "trial_kept", quality: "1080p 59.94", hundredths: 100 } },
+  slow: { mark: "look", say: { kind: "trial_too_slow", quality: "1080p 59.94", hundredths: 82 } },
+  unknown: { mark: "unknown", say: { kind: "trial_unknown", quality: "1080p 59.94", why: "failed" } },
+  wide: { mark: "look", say: { kind: "trial_too_slow", quality: "4320p 119.88", hundredths: 3 } },
+};
+
 function checksWith(at: number, c: Check): Check[] {
   return OK_CHECKS.map((x, i) => (i === at ? c : x));
 }
@@ -164,7 +173,7 @@ function screen(top: Top, rows: Row[], o: Partial<Screen> = {}): Screen {
 function withChecks(s: Screen): Screen {
   const keyKinds = ["keys_saved", "key_missing", "key_unknown", "no_outputs"];
   // Livecanary の行（#22）は知らせるだけで、開始は止めない
-  const othersOk = s.checks.filter((c) => !keyKinds.includes(c.say.kind) && !c.say.kind.startsWith("canary_")).every((c) => c.mark === "ok");
+  const othersOk = s.checks.filter((c) => !keyKinds.includes(c.say.kind) && !c.say.kind.startsWith("canary_") && !c.say.kind.startsWith("trial_")).every((c) => c.mark === "ok");
   return othersOk ? s : { ...s, rows: s.rows.map((r) => (r.button === "start" ? { ...r, button: null } : r)) };
 }
 
@@ -225,6 +234,21 @@ const SCENES: Record<string, () => Screen> = {
         { mark: "look", say: { kind: "key_missing", label: "Example Live メイン配信 長い名前の配信先 その2" } },
         { mark: "unknown", say: { kind: "compressor", compress: { kind: "unknown" } } },
         { mark: "look", say: { kind: "ffmpeg_problem", refusal: { kind: "ffmpeg_mismatch" } } },
+        CANARY.long,
+      ],
+    }),
+  trial_running: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.running, CANARY.clear] }),
+  trial_kept: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept] }),
+  trial_too_slow: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.slow, CANARY.clear] }),
+  trial_unknown: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.unknown] }),
+  trial_worst: () =>
+    screen({ kind: "not_ready" }, FOUR(["ready", "missing", "unknown_key", "ready"]), {
+      checks: [
+        { mark: "look", say: { kind: "video_missing", name: "Delta Capture 4K Pro Max Ultra HDMI 2.1 (Port 3) とても長い機器の名前" } },
+        { mark: "look", say: { kind: "key_missing", label: "Example Live メイン配信 長い名前の配信先 その2" } },
+        { mark: "unknown", say: { kind: "compressor", compress: { kind: "unknown" } } },
+        { mark: "look", say: { kind: "ffmpeg_problem", refusal: { kind: "ffmpeg_mismatch" } } },
+        TRIAL.wide,
         CANARY.long,
       ],
     }),

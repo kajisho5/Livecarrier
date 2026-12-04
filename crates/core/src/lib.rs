@@ -24,6 +24,7 @@ pub mod redact;
 pub mod retry;
 pub mod screen;
 pub mod state;
+pub mod trial;
 
 /// 画面と記録に出すアプリの名前。
 pub const APP_NAME: &str = "Livecarrier";

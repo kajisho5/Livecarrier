@@ -1,6 +1,6 @@
 // 現場ファイルを開く・作る・直す画面の言葉（見本 L9・L10・L6）。英語は見本の文言のまま。
 // 状態の判断はしない（中核が決めたものを言葉に直すだけ）。値（URL やキー）は文に入れない。
-import type { CanaryWhy, Check, EditError, KeyAnswer, OpenResult, Problem, Slot } from "./backend";
+import type { CanaryWhy, Check, TrialWhy, EditError, KeyAnswer, OpenResult, Problem, Slot } from "./backend";
 import type { Lang } from "./text";
 
 export type EditWords = {
@@ -238,6 +238,14 @@ const EN: EditWords = {
       }
       case "canary_unknown":
         return `Livecanary: can't tell. ${CANARY_WHY_EN(s.why)}`;
+      case "trial_running":
+        return `Test encode: checking that ${s.quality} keeps up in real time`;
+      case "trial_kept":
+        return `Test encode: ${s.quality} keeps up in real time (measured ${times(s.hundredths)}×)`;
+      case "trial_too_slow":
+        return `This PC can't encode ${s.quality} in real time (measured ${times(s.hundredths)}×)`;
+      case "trial_unknown":
+        return `Test encode: can't tell if ${s.quality} keeps up. ${TRIAL_WHY_EN[s.why]}`;
       case "ffmpeg_problem":
         return FFMPEG_PROBLEM_EN[s.refusal.kind] ?? "FFmpeg cannot be used.";
       case "compressor":
@@ -405,6 +413,14 @@ const JA: EditWords = {
       }
       case "canary_unknown":
         return `Livecanary：分からない（${CANARY_WHY_JA(s.why)}）`;
+      case "trial_running":
+        return `試し圧縮：${s.quality} を実時間で圧縮できるか確かめています`;
+      case "trial_kept":
+        return `試し圧縮：${s.quality} を実時間で圧縮できました（実測 ${times(s.hundredths)} 倍）`;
+      case "trial_too_slow":
+        return `このPCでは ${s.quality} を実時間で圧縮できません（実測 ${times(s.hundredths)} 倍）`;
+      case "trial_unknown":
+        return `試し圧縮：${s.quality} を実時間で圧縮できるか分かりません（${TRIAL_WHY_JA[s.why]}）`;
       case "ffmpeg_problem":
         return FFMPEG_PROBLEM_JA[s.refusal.kind] ?? "FFmpeg を使えません。";
       case "compressor":
@@ -475,6 +491,23 @@ const JA: EditWords = {
 };
 
 export const EDIT_WORDS: Record<Lang, EditWords> = { en: EN, ja: JA };
+
+/** 実時間の何倍か（百分の一の単位）を「0.82」の形にする（#36）。 */
+function times(hundredths: number): string {
+  return (hundredths / 100).toFixed(2);
+}
+
+/** 試し圧縮で確かめられなかった理由（#36）。 */
+const TRIAL_WHY_EN: Record<TrialWhy, string> = {
+  not_run: "FFmpeg could not be run",
+  failed: "FFmpeg stopped before the end",
+  too_short: "the speed could not be measured",
+};
+const TRIAL_WHY_JA: Record<TrialWhy, string> = {
+  not_run: "FFmpeg を動かせませんでした",
+  failed: "FFmpeg が途中で止まりました",
+  too_short: "速さを測れませんでした",
+};
 
 /** Livecanary の結果が分からない理由（#22）。 */
 function CANARY_WHY_EN(w: CanaryWhy): string {
