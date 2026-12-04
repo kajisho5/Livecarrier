@@ -9,14 +9,15 @@ use crate::keys::KeySource;
 use crate::record::FfmpegLog;
 use livecarrier_core::args::{capture, forward, Os, VideoEncoder};
 use livecarrier_core::check::Picked;
+use livecarrier_core::fallback::{Verdict, Watch};
 use livecarrier_core::ipc::{
     Awake, CaptureView, DestinationView, Refusal, Request, Response, Session, Status, PROTOCOL,
 };
 use livecarrier_core::log::ffmpeg_log_line;
 use livecarrier_core::pinned;
 use livecarrier_core::plan::enabled_outputs;
-use livecarrier_core::profile::{self, Output};
-use livecarrier_core::progress::{classify_exit, Block};
+use livecarrier_core::profile::{self, Output, Profile};
+use livecarrier_core::progress::{classify_exit, encoder_failed, Block};
 use livecarrier_core::redact::{redact, CommandLine, StreamKey};
 use livecarrier_core::state::{Action, Capture, Destination};
 use livecarrier_core::VERSION;
@@ -68,6 +69,11 @@ struct Running {
     /// 始めた時刻。
     began: Duration,
     capture_line: CommandLine,
+    /// 現場ファイル（予備の方式に切り替えたときに、取り込み・圧縮の行を作り直すため）。
+    profile: Profile,
+    os: Os,
+    /// 圧縮の部品の失敗を数え、予備の方式に切り替えるかを決める（#44）。
+    watch: Watch,
     /// 伏せ字に使うキー（このあいだに読んだもの）。
     keys: Vec<StreamKey>,
     capture: Unit<Capture>,
@@ -141,9 +147,10 @@ impl Engine {
             Request::Start {
                 profile,
                 encoder,
+                fallback,
                 devices,
                 outputs,
-            } => match self.start(profile, encoder, devices, outputs) {
+            } => match self.start(profile, encoder, fallback, devices, outputs) {
                 Ok(()) => Response::Started {},
                 Err(reason) => {
                     log(format_args!("did not start: {reason:?}"));
@@ -186,6 +193,7 @@ impl Engine {
         &mut self,
         profile_text: String,
         encoder_name: String,
+        fallback: Option<VideoEncoder>,
         devices: Option<Picked>,
         wanted: Vec<String>,
     ) -> Result<(), Refusal> {
@@ -193,10 +201,13 @@ impl Engine {
             return Err(Refusal::AlreadySending);
         }
         let os = Os::current().ok_or(Refusal::UnsupportedOs)?;
-        let encoder =
-            VideoEncoder::from_ffmpeg_name(&encoder_name).ok_or(Refusal::UnknownEncoder)?;
+        let encoder = VideoEncoder::from_id(&encoder_name).ok_or(Refusal::UnknownEncoder)?;
         if encoder.os() != os {
             return Err(Refusal::EncoderNotForOs);
+        }
+        // 予備の方式は、この方式の決まった予備だけを受け取る（#44）
+        if fallback.is_some_and(|f| encoder.fallback() != Some(f)) {
+            return Err(Refusal::UnknownEncoder);
         }
         let profile = profile::read(&profile_text).map_err(|problems| Refusal::BadProfile {
             problems: problems.len(),
@@ -246,11 +257,15 @@ impl Engine {
                 profile_name: profile.name.clone(),
                 profile: profile_text,
                 encoder: encoder_name,
+                fallback,
                 devices,
                 outputs: Vec::new(),
             },
             began: now,
             capture_line,
+            profile,
+            os,
+            watch: Watch::new(encoder, fallback),
             keys,
             capture: Unit {
                 state: Capture::new(),
@@ -466,6 +481,32 @@ impl Engine {
         }
     }
 
+    /// 予備の方式に切り替える（#44）。取り込み・圧縮の行を作り直し、送り直しに使う中身も予備の方式にする。
+    /// 行を作れなかったときは（起きないはずだが）切り替えずに続ける。
+    fn switch_encoder(&self, running: &mut Running, to: VideoEncoder, now: Duration) {
+        let ports: Vec<u16> = running.dests.iter().map(|d| d.port).collect();
+        match capture(
+            &running.profile,
+            running.os,
+            to,
+            running.session.devices.as_ref(),
+            &ports,
+        ) {
+            Ok(line) => {
+                log(format_args!(
+                    "the encoder kept failing; switching from {} to {}",
+                    running.session.encoder,
+                    to.id()
+                ));
+                running.capture_line = line;
+                running.session.encoder = to.id().to_owned();
+                running.session.fallback = None;
+                running.capture.state.switched(now);
+            }
+            Err(e) => log(format_args!("could not switch to {}: {e:?}", to.id())),
+        }
+    }
+
     fn stop(&mut self) {
         let now = self.now();
         let Some(running) = self.running.as_mut() else {
@@ -514,7 +555,17 @@ impl Engine {
                     describe(status),
                     last_line(&tail, &running.keys)
                 ));
-                if running.capture.state.exited(now) == Some(Action::Spawn) {
+                let failed = encoder_failed(
+                    tail.iter().map(String::as_str),
+                    running.watch.encoder().ffmpeg_name(),
+                );
+                let ran = now.saturating_sub(running.capture.state.started_at());
+                let verdict = running.watch.exited(ran, failed, now);
+                let action = running.capture.state.exited(now);
+                if let Verdict::Switch(to) = verdict {
+                    self.switch_encoder(&mut running, to, now);
+                }
+                if action == Some(Action::Spawn) {
                     self.spawn_capture(&mut running, now);
                 }
             }
@@ -522,6 +573,11 @@ impl Engine {
         if running.capture.proc.is_none() && running.capture.state.tick(now) == Some(Action::Spawn)
         {
             self.spawn_capture(&mut running, now);
+        }
+        if running.capture.proc.is_some() {
+            running
+                .watch
+                .running_for(now.saturating_sub(running.capture.state.started_at()));
         }
 
         // 配信先ごとの送り出し
@@ -576,6 +632,7 @@ impl Engine {
                 capture: CaptureView::Stopped,
                 destinations: Vec::new(),
                 awake: Awake::Off,
+                compressing: livecarrier_core::fallback::Compressing::AsStarted,
             },
             Some(r) => Status {
                 // 送り直しに使うので、失敗で終わった配信先は「送っていた」に入れない
@@ -621,6 +678,7 @@ impl Engine {
                 } else {
                     Awake::Failed
                 },
+                compressing: r.watch.view(|t| self.wall_ms(t)),
             },
         }
     }

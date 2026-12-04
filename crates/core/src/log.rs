@@ -9,6 +9,8 @@
 //! 配信キーは出来事に入らない（出来事が持つのは配信先の `id` と名前だけ）。FFmpeg の出力は必ず [`crate::redact`] を通す。
 
 use crate::clock::{jst, jst_csv, jst_date, jst_hm, jst_hms};
+use crate::args::VideoEncoder;
+use crate::fallback::Compressing;
 use crate::ipc::{CaptureView, StateView, Status};
 use crate::redact::{redact, StreamKey};
 use serde::{Deserialize, Serialize};
@@ -80,6 +82,13 @@ pub enum What {
     CaptureFailed,
     /// 窓が送出役とつながらなかった。秒数はつながらなかった長さ。窓が書く（設計書 10章）。
     SenderGap,
+    /// 映像の圧縮の部品が失敗し続けたので、予備の方式に切り替えた（#44）。
+    EncoderSwitched {
+        from: VideoEncoder,
+        to: VideoEncoder,
+    },
+    /// 映像の圧縮の部品が失敗し続けているが、試し圧縮に通った予備の方式がないので切り替えなかった（#44）。
+    EncoderFailing { encoder: VideoEncoder },
 }
 
 // ---------------------------------------------------------------------------
@@ -92,6 +101,7 @@ pub struct Tracker {
     dests: Vec<DestMark>,
     capture: Option<CaptureView>,
     capture_down_since: Option<u64>,
+    compressing: Compressing,
 }
 
 #[derive(Debug)]
@@ -295,6 +305,24 @@ impl Tracker {
                     self.capture_down_since = None;
                 }
                 CaptureView::Stopped => self.capture_down_since = None,
+            }
+        }
+
+        // 圧縮の様子（#44）。変わったときだけ書く
+        let before = std::mem::replace(&mut self.compressing, status.compressing);
+        if before != status.compressing {
+            let what = match status.compressing {
+                Compressing::Switched { from, to, .. } => Some(What::EncoderSwitched { from, to }),
+                Compressing::FailingNoFallback { encoder } => Some(What::EncoderFailing { encoder }),
+                Compressing::AsStarted => None,
+            };
+            if let Some(what) = what {
+                out.push(Event {
+                    at_ms: now_ms,
+                    output: None,
+                    what,
+                    seconds: None,
+                });
             }
         }
 
@@ -728,8 +756,11 @@ pub fn view(events: &[Event], unreadable: usize, live_now: Option<u64>) -> Recor
                         Tone::Attention
                     }
                 }
-                What::SenderGap => Tone::Attention,
-                What::FailedAuth | What::FailedStart | What::CaptureFailed => Tone::Failed,
+                What::SenderGap | What::EncoderSwitched { .. } => Tone::Attention,
+                What::FailedAuth
+                | What::FailedStart
+                | What::CaptureFailed
+                | What::EncoderFailing { .. } => Tone::Failed,
                 What::SessionStarted { .. }
                 | What::SessionStopped
                 | What::Started

@@ -423,4 +423,18 @@ impl Capture {
             _ => None,
         }
     }
+
+    /// 最後に処理を起動した時刻。
+    pub fn started_at(&self) -> Duration {
+        self.started_at
+    }
+
+    /// 予備の方式に切り替えた（#44）。立ち上げ直しを待っているなら、待たずに次の `tick` で起動し、
+    /// 待ち時間を最初に戻す（別の方式なので、前の方式の失敗の分を待たない）。
+    pub fn switched(&mut self, now: Duration) {
+        if self.wanted && !self.running && self.respawn_at.is_some() {
+            self.backoff.reset();
+            self.respawn_at = Some(now);
+        }
+    }
 }

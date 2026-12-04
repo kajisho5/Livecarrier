@@ -152,6 +152,7 @@ fn talks_to_the_window_and_quits_when_asked() {
                 profile: "{}".into(),
                 encoder: "h264_mf".into(),
                 devices: None,
+                fallback: None,
                 outputs: vec!["main".into()],
             })
             .unwrap(),

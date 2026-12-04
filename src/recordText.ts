@@ -1,5 +1,6 @@
 // 本番の記録（L7、#13）の言葉。英語が標準、日本語は L8 の言い回しに合わせる。
 // CSV の見出しと文もここから作る（画面と同じ言葉で書き出す）。
+import { ENCODER_LABEL } from "./backend";
 import type { RecordError, RecordItem, SettingsProblem, What } from "./backend";
 import type { Lang } from "./text";
 
@@ -84,6 +85,10 @@ const EN: RecordWords = {
         return "Input could not be restarted.";
       case "sender_gap":
         return `The sender was not answering for ${d}.`;
+      case "encoder_switched":
+        return `Encoding kept failing on ${ENCODER_LABEL[w.from]}. Switched to ${ENCODER_LABEL[w.to]}.`;
+      case "encoder_failing":
+        return `Encoding keeps failing on ${ENCODER_LABEL[w.encoder]}. No backup encoder to switch to.`;
     }
   },
   unreadable: (n) => (n === 1 ? "1 line of the record could not be read." : `${n} lines of the record could not be read.`),
@@ -145,6 +150,10 @@ const JA: RecordWords = {
         return "入力を起動し直せませんでした。";
       case "sender_gap":
         return `送出役が${d}応答しませんでした。`;
+      case "encoder_switched":
+        return `${ENCODER_LABEL[w.from]} での圧縮が失敗し続けたので、${ENCODER_LABEL[w.to]} に切り替えました。`;
+      case "encoder_failing":
+        return `${ENCODER_LABEL[w.encoder]} での圧縮が失敗し続けています。切り替えられる予備の方式がありません。`;
     }
   },
   unreadable: (n) => `記録のうち ${n} 行を読めませんでした。`,

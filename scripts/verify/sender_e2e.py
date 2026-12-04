@@ -209,14 +209,15 @@ class Receiver:
 
 
 class Standin:
-    def __init__(self, exe: Path, sender: Path, out: Path, n: int, t0: float, start: tuple[Path, str] | None):
+    def __init__(self, exe: Path, sender: Path, out: Path, n: int, t0: float, start: tuple[Path, ...] | None):
+        """`start` は（現場ファイル、圧縮の方式[、予備の方式（#44）]）。"""
         self.lines: list[tuple[float, str]] = []
         self.lock = threading.Lock()
         self.t0 = t0
         self.log = (out / f"standin-{n}.out").open("w", encoding="utf-8")
         cmd = [str(exe), str(sender)]
         if start:
-            cmd += [str(start[0]), start[1]]
+            cmd += [str(x) for x in start]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                      errors="replace", env={**os.environ, "LIVECARRIER_TEST_KEY": TEST_KEY})

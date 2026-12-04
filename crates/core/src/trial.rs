@@ -11,6 +11,7 @@
 //! - 比べられるあいだが [`MIN_WINDOW_MS`] より短い、FFmpeg が 0 で終わらなかった、数を読めなかった → 「分からない」。
 //!   試していないのに「間に合う」とは言わない
 
+use crate::args::VideoEncoder;
 use crate::edit::{Check, CheckMark, Say};
 use crate::profile::Video;
 use crate::progress::{Block, Mark};
@@ -146,6 +147,37 @@ pub fn check(state: State, v: &Video) -> Check {
             say: Say::TrialUnknown { quality, why },
         },
     }
+}
+
+/// 予備の方式の試し圧縮の1行（#44）。予備の方式が間に合うと確かめられたときは出さない（`None`）。
+/// 予備の方式が使えなくても送出は始める。圧縮が失敗し続けたときに切り替えないことを知らせる。
+pub fn fallback_check(encoder: VideoEncoder, state: State, v: &Video) -> Option<Check> {
+    let label = encoder.label();
+    let quality = quality(v);
+    let (mark, say) = match state {
+        State::Running => (
+            CheckMark::Unknown,
+            Say::FallbackTrialRunning { label, quality },
+        ),
+        State::Done(Outcome::Kept { .. }) => return None,
+        State::Done(Outcome::TooSlow { hundredths }) => (
+            CheckMark::Look,
+            Say::FallbackTooSlow {
+                label,
+                quality,
+                hundredths,
+            },
+        ),
+        State::Done(Outcome::Unknown { why }) => (
+            CheckMark::Look,
+            Say::FallbackUnknown {
+                label,
+                quality,
+                why,
+            },
+        ),
+    };
+    Some(Check { mark, say })
 }
 
 #[cfg(test)]
@@ -289,6 +321,40 @@ mod tests {
             .filter(|x| x.block.mark == Mark::End)
             .collect();
         assert_eq!(judge(&end_only, true, 30, 1), short);
+    }
+
+    #[test]
+    fn a_usable_fallback_is_not_shown() {
+        let v = crate::profile::Video {
+            width: 1920,
+            height: 1080,
+            fps: crate::profile::Fps {
+                num: 60000,
+                den: 1001,
+            },
+            bitrate_kbps: 6000,
+            keyframe_sec: 2,
+        };
+        let mf = VideoEncoder::MediaFoundation;
+        assert_eq!(
+            fallback_check(mf, State::Done(Outcome::Kept { hundredths: 100 }), &v),
+            None
+        );
+        let slow =
+            fallback_check(mf, State::Done(Outcome::TooSlow { hundredths: 62 }), &v).unwrap();
+        assert_eq!(slow.mark, CheckMark::Look);
+        assert_eq!(
+            slow.say,
+            Say::FallbackTooSlow {
+                label: "Media Foundation",
+                quality: "1080p 59.94".into(),
+                hundredths: 62
+            }
+        );
+        assert_eq!(
+            fallback_check(mf, State::Running, &v).map(|c| c.mark),
+            Some(CheckMark::Unknown)
+        );
     }
 
     #[test]

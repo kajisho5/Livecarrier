@@ -1,7 +1,7 @@
 // 送出の画面（見本 L1・L2・L3・L8）と、現場ファイルがないときの画面（L9）。1200×760 の図として描き、窓の大きさに合わせて拡大・縮小する。
 // 何を出すかは中核が決める（`Screen`）。ここでは位置と言葉だけを決める。
 import type { ReactNode } from "react";
-import type { Row, Screen } from "../backend";
+import { ENCODER_LABEL, type Row, type Screen } from "../backend";
 import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
 import { CheckLine } from "./fields";
@@ -85,7 +85,10 @@ export function Board({
 }) {
   const ys = rowCenters(s.rows.length);
   const onAir = s.top.kind === "on_air";
-  const inputLine = words.input(s.input, s.compress, onAir);
+  // 予備の方式に切り替えたあとは、いま使っている方式の名前で出す（#44）
+  const compress = s.compressing.kind === "switched" ? { kind: "chosen" as const, label: ENCODER_LABEL[s.compressing.to] } : s.compress;
+  const inputLine = words.input(s.input, compress, onAir);
+  const compressingLine = words.compressing(s.compressing);
   const editable = s.top.kind === "ready" || s.top.kind === "not_ready";
   const calm = s.checks.every((c) => c.mark === "ok");
   const tight = !calm && s.checks.length > 4;
@@ -137,11 +140,20 @@ export function Board({
           {inputLine}
         </p>
       )}
+      {compressingLine !== null && s.checks.length === 0 && (
+        <p
+          role="status"
+          className="absolute m-0 text-[13px] leading-[18px] text-amber"
+          style={{ left: FRAME_X, top: RETURN_Y + FRAME_H + 42, width: 540 }}
+        >
+          {compressingLine}
+        </p>
+      )}
       {notice !== null && s.checks.length === 0 && (
         <p
           role="alert"
           className="absolute m-0 text-[13px] leading-[18px] text-amber"
-          style={{ left: FRAME_X, top: RETURN_Y + FRAME_H + 42, width: 540 }}
+          style={{ left: FRAME_X, top: RETURN_Y + FRAME_H + (compressingLine === null ? 42 : 84), width: 540 }}
         >
           {notice}
         </p>

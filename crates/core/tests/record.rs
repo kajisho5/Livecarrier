@@ -82,6 +82,7 @@ impl Sim {
                 profile_name: "サンプル会場A 定例配信".into(),
                 profile: String::new(),
                 encoder: "libx264".into(),
+                fallback: None,
                 devices: None,
                 outputs: vec!["main".into(), "tube".into()],
             }),
@@ -106,6 +107,7 @@ impl Sim {
                 })
                 .collect(),
             awake: Awake::Held,
+            compressing: livecarrier_core::fallback::Compressing::AsStarted,
         }
     }
 }
@@ -393,4 +395,67 @@ fn first_failure_key_refusal_and_capture_are_recorded() {
             (What::CaptureBack, Some(5)),
         ]
     );
+}
+
+#[test]
+fn switching_to_the_fallback_and_failing_without_one_are_recorded_once() {
+    // #44：予備の方式に切り替えた・切り替えられなかったことを、変わったときに1回だけ記録する
+    use livecarrier_core::args::VideoEncoder;
+    use livecarrier_core::fallback::Compressing;
+    use livecarrier_core::ipc::StateView as S;
+    let mut t = Tracker::new();
+    let mut whats = Vec::new();
+    let switched = Compressing::Switched {
+        from: VideoEncoder::Nvenc,
+        to: VideoEncoder::MediaFoundation,
+        at_ms: wall(sec(5)),
+    };
+    let failing = Compressing::FailingNoFallback {
+        encoder: VideoEncoder::MediaFoundation,
+    };
+    let steps = [
+        (Compressing::AsStarted, 0),
+        (switched, 5),
+        (switched, 6),
+        (failing, 20),
+        (failing, 21),
+        (switched, 60),
+    ];
+    for (compressing, at) in steps {
+        let mut s = status_with(S::Sending, CaptureView::Running, true);
+        s.compressing = compressing;
+        whats.extend(
+            t.observe(&s, wall(sec(at)))
+                .into_iter()
+                .map(|e| (e.what, e.at_ms)),
+        );
+    }
+    assert!(matches!(whats[0].0, What::SessionStarted { .. }));
+    let switched = What::EncoderSwitched {
+        from: VideoEncoder::Nvenc,
+        to: VideoEncoder::MediaFoundation,
+    };
+    assert_eq!(
+        whats[2..],
+        [
+            (switched.clone(), wall(sec(5))),
+            (
+                What::EncoderFailing {
+                    encoder: VideoEncoder::MediaFoundation
+                },
+                wall(sec(20))
+            ),
+            // 30 秒動けて警報が消えたら、切り替えたあとの様子に戻る（もう一度書くのは記録を読む人のため）
+            (switched, wall(sec(60))),
+        ]
+    );
+    // 記録の1行に書いて読み戻せる
+    let line = livecarrier_core::log::encode_line(&Event {
+        at_ms: wall(sec(5)),
+        output: None,
+        what: whats[2].0.clone(),
+        seconds: None,
+    });
+    assert!(line.contains("\"h264_nvenc\"") && line.contains("\"h264_mf\""));
+    assert_eq!(read_events(&line).events.len(), 1);
 }

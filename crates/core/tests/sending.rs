@@ -135,9 +135,9 @@ fn plan_never_puts_keys_in_redacted_lines() {
 #[test]
 fn encoder_names_round_trip() {
     for e in VideoEncoder::ALL {
-        assert_eq!(VideoEncoder::from_ffmpeg_name(e.ffmpeg_name()), Some(e));
+        assert_eq!(VideoEncoder::from_id(e.id()), Some(e));
     }
-    assert_eq!(VideoEncoder::from_ffmpeg_name("libx264"), None);
+    assert_eq!(VideoEncoder::from_id("libx264"), None);
 }
 
 #[test]
@@ -165,6 +165,37 @@ fn capture_restarts_with_backoff_and_resets_after_thirty_seconds() {
 }
 
 #[test]
+fn switching_to_the_fallback_restarts_the_capture_at_once() {
+    // #44：予備の方式に切り替えたら、前の方式の失敗の分を待たずに起動し、待ち時間を 1 秒に戻す
+    let mut c = Capture::new();
+    c.start(sec(0));
+    let mut t = sec(0);
+    for _ in 0..3 {
+        t += sec(1);
+        c.exited(t);
+        t = c.respawn_at().unwrap();
+        c.tick(t);
+    }
+    t += sec(1);
+    c.exited(t);
+    assert_eq!(c.respawn_at(), Some(t + sec(8)));
+    c.switched(t);
+    assert_eq!(c.tick(t), Some(Action::Spawn));
+    assert_eq!(c.started_at(), t);
+    t += sec(1);
+    c.exited(t);
+    assert_eq!(c.respawn_at(), Some(t + sec(1)));
+    // 動いているあいだ・止めたあとは何もしない
+    c.tick(t + sec(1));
+    c.switched(t + sec(1));
+    assert_eq!(c.tick(t + sec(1)), None);
+    c.stop(t + sec(2));
+    c.exited(t + sec(2));
+    c.switched(t + sec(2));
+    assert_eq!(c.tick(t + sec(60)), None);
+}
+
+#[test]
 fn capture_stop_is_final() {
     let mut c = Capture::new();
     c.start(sec(0));
@@ -189,6 +220,7 @@ fn requests_and_responses_round_trip() {
         Request::Start {
             profile: SAMPLE.into(),
             encoder: "h264_mf".into(),
+            fallback: None,
             devices: None,
             outputs: vec!["main".into(), "backup".into()],
         },
@@ -235,6 +267,7 @@ fn requests_and_responses_round_trip() {
                 profile_name: "サンプル会場A".into(),
                 profile: SAMPLE.into(),
                 encoder: "h264_videotoolbox".into(),
+                fallback: Some(VideoEncoder::VideoToolboxSoftware),
                 devices: None,
                 outputs: vec!["main".into()],
             }),
@@ -263,6 +296,7 @@ fn requests_and_responses_round_trip() {
                 },
             ],
             awake: Awake::Held,
+            compressing: livecarrier_core::fallback::Compressing::AsStarted,
         },
     };
     assert_eq!(decode::<Response>(&encode(&status)), Some(status));
@@ -348,6 +382,7 @@ fn status(sending: bool, session: Option<&Session>) -> Status {
             tries: 0,
         }],
         awake: Awake::Off,
+        compressing: livecarrier_core::fallback::Compressing::AsStarted,
     }
 }
 
@@ -356,6 +391,7 @@ fn session() -> Session {
         profile_name: "サンプル会場A".into(),
         profile: SAMPLE.into(),
         encoder: "h264_mf".into(),
+        fallback: None,
         devices: None,
         outputs: vec!["main".into()],
     }

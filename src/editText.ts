@@ -246,6 +246,12 @@ const EN: EditWords = {
         return `This PC can't encode ${s.quality} in real time (measured ${times(s.hundredths)}×)`;
       case "trial_unknown":
         return `Test encode: can't tell if ${s.quality} keeps up. ${TRIAL_WHY_EN[s.why]}`;
+      case "fallback_trial_running":
+        return `Checking that the backup encoder ${s.label} keeps up`;
+      case "fallback_too_slow":
+        return `Won't switch to backup ${s.label}: too slow (measured ${times(s.hundredths)}×)`;
+      case "fallback_unknown":
+        return `Won't switch to backup ${s.label}: can't tell if it keeps up. ${TRIAL_WHY_EN[s.why]}`;
       case "ffmpeg_problem":
         return FFMPEG_PROBLEM_EN[s.refusal.kind] ?? "FFmpeg cannot be used.";
       case "compressor":
@@ -421,6 +427,12 @@ const JA: EditWords = {
         return `このPCでは ${s.quality} を実時間で圧縮できません（実測 ${times(s.hundredths)} 倍）`;
       case "trial_unknown":
         return `試し圧縮：${s.quality} を実時間で圧縮できるか分かりません（${TRIAL_WHY_JA[s.why]}）`;
+      case "fallback_trial_running":
+        return `予備の ${s.label} が間に合うか確かめています`;
+      case "fallback_too_slow":
+        return `予備の ${s.label} は間に合わないので切り替えません（実測 ${times(s.hundredths)} 倍）`;
+      case "fallback_unknown":
+        return `予備の ${s.label} は間に合うか分からないので切り替えません（${TRIAL_WHY_JA[s.why]}）`;
       case "ffmpeg_problem":
         return FFMPEG_PROBLEM_JA[s.refusal.kind] ?? "FFmpeg を使えません。";
       case "compressor":

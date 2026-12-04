@@ -328,6 +328,7 @@ fn status(session: bool, state: StateView) -> Status {
             profile_name: "サンプル会場A".into(),
             profile: "{}".into(),
             encoder: "libx264".into(),
+            fallback: None,
             devices: None,
             outputs: vec!["main".into()],
         }),
@@ -344,6 +345,7 @@ fn status(session: bool, state: StateView) -> Status {
             tries: 0,
         }],
         awake: Awake::Off,
+        compressing: livecarrier_core::fallback::Compressing::AsStarted,
     }
 }
 
