@@ -269,6 +269,25 @@ FFmpeg の同梱のしかた：Tauri の `bundle.externalBin` に登録し、フ
 - 圧縮が立ち上げ直しても失敗し続けるときは、予備の方式へ自動で切り替える。予備の方式も開始前の試し圧縮に通ったときだけ切り替え、元の方式へは自動で戻さない。予備の方式に何を使うかは #44 で調べて決める（同梱の FFmpeg には、CPU で H.264 を作る部品が入っていない）
 - 回線が詰まって送りきれない配信先があれば、その配信先だけ「詰まっている」と出す。ほかの配信先と圧縮には触れず、何も設定していなければ画質は自動で下げない（#45）。画質を自動で下げる機能（オン・オフできる形）を足すかどうかは #25 の検証で決める
 
+### 7.8 FFmpeg に渡す行（#6 で決めた。2026-12-04）
+
+行は引数の並びで持ち、シェルを通さない。入れる設定はM0 の検証で動いたものと、公式の文書に書かれたものだけにする。
+
+- どの行にも `-hide_banner -nostdin -nostats -progress pipe:1` を付ける。進み具合は標準出力から読む（#7）。
+- 取り込み・圧縮の行
+  - テスト信号：`testsrc2`（大きさと速さは現場ファイルの値）と 1000 Hz の `sine`。どちらも `-re` で実時間にする。
+  - キャプチャ機器：Windows は `-f dshow -i video=映像の名前:audio=音声の名前`、macOS は `-f avfoundation -i 映像の名前:音声の名前`。機器には現場ファイルの大きさと速さを `-video_size` と `-framerate` で頼む。合わない機器なら始まらない。縮めたり速さを変えたりして、推測で合わせることはしない。
+  - 機器の名前に `:` があれば行を作らない。文書にこの場合の書き方がないため。
+  - 映像：`-c:v 圧縮の部品 -pix_fmt nv12 -b:v 速さk -g コマ数`。コマ数はコマの速さ×キーフレームの秒を四捨五入する（59.94 コマ×2 秒 → 120）。
+  - 音：`-c:a aac -b:a 速さk -ar 標本化の周波数 -ac チャンネル数`。
+  - 受け渡し：`-f tee` で、配信先ごとに `[f=mpegts:onfail=ignore]udp://127.0.0.1:口の番号?pkt_size=1316` へ書く。1つの口に書けなくても、ほかの口へは書き続ける。
+- 送り出しの行：`-i udp://127.0.0.1:口の番号?overrun_nonfatal=1 -map 0 -c copy`。RTMP と RTMPS は `-f flv` で「URL/キー」へ送る。SRT は `-f mpegts` で、URL の `streamid` にキーをパーセントエンコードして入れる。
+- RTMP の URL に `?` か `#` があるとき、SRT の URL に `#` があるときは、キーを足す場所を決められないので行を作らない。
+- 記録・エラー・画面に出すのは、伏せ字を通した形だけ（`crates/core/src/redact.rs`）。伏せるのは、分かっているキー（そのままの形とパーセントエンコードした形）、URL の `user:password@`、URL の `streamid`・`passphrase` などキーを入れる名前の値、RTMP の URL のアプリ名より後ろ。
+- 監視の行は見せ方を決める #14 で足す。縦型の配信（#40）は #40 で足す。
+- 根拠：https://ffmpeg.org/ffmpeg-devices.html （dshow、avfoundation）、https://ffmpeg.org/ffmpeg-protocols.html （srt、udp）、https://ffmpeg.org/ffmpeg-formats.html （tee）、https://ffmpeg.org/ffmpeg.html （-progress）、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/libavformat/libsrt.c （2026-12-04 確認）
+- 未確認：キャプチャ機器での行（実機で確かめる。#19）。圧縮の部品ごとの細かい設定（プリセットなど）は入れていない。入れるときは検証してから足す。
+
 ## 8. 監視（標準で付く）
 
 ### 8.1 送っている映像
