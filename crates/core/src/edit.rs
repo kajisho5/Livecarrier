@@ -190,6 +190,8 @@ pub enum CheckMark {
     Look,
     /// 確かめられない（分からない）。
     Unknown,
+    /// 異常がある（Livecanary の `alert`、#22。送出の開始は止めない）。
+    Alert,
 }
 
 /// 入力の欄の下に出す確認の1つ。
@@ -248,6 +250,16 @@ pub enum Say {
     FfmpegChecking,
     /// 開始前の点検：同梱の FFmpeg を使えない。
     FfmpegProblem { refusal: Refusal },
+    /// 開始前の点検：Livecanary は何も見つけなかった（#22）。
+    CanaryClear,
+    /// 開始前の点検：Livecanary の見てほしい点・異常。`count` は `look`・`alert` の件数、`first` は1つめの文。
+    /// `level` が上がっていても、規則でない理由（機器が抜けたなど）なら件数は 0 で `first` はない。
+    CanaryFindings {
+        count: usize,
+        first: Option<crate::canary::Text>,
+    },
+    /// 開始前の点検：Livecanary の結果が分からない。
+    CanaryUnknown { why: crate::canary::Why },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -21,6 +21,8 @@ const SHOTS = [
   ["no_venue", "ja"], ["no_venue", "en", "opening=1"], ["no_venue", "ja", "opening=1"],
   ["L10", "en"], ["L10", "ja"], ["L10_missing", "en"], ["L10_missing", "ja"], ["L10_test", "en"],
   ["L6", "en"], ["L6", "ja"], ["L6_problems", "en"], ["L6_problems", "ja"], ["L6_worst", "en"], ["L6_worst", "ja"],
+  ["canary_clear", "en"], ["canary_look", "en"], ["canary_look", "ja"], ["canary_alert", "en"], ["canary_alert", "ja"],
+  ["canary_unknown", "en"], ["canary_unknown", "ja"], ["canary_worst", "en"], ["canary_worst", "ja"],
   ["L7", "en"], ["L7", "ja"], ["L7_done", "en"], ["L7_done", "ja"], ["L7_empty", "en"], ["L7_worst", "en"], ["L7_worst", "ja"],
 ];
 

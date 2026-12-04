@@ -7,6 +7,7 @@
 // 配信キー（#10）は送出役が鍵の保管場所に保存する。窓は保存するときだけキーを送出役に渡し、自分では書かない・覚えない・記録しない。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod canary_file;
 mod records;
 
 use livecarrier_core::args::VideoEncoder;
@@ -820,6 +821,17 @@ fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
     let pick = *lock(&shared.pick);
     let devices = lock(&shared.devices).clone();
     let ffmpeg = lock(&shared.ffmpeg).clone();
+    // Livecanary の結果は、送っていないと分かっていて現場を開いているときだけ読む（点検の画面でだけ出す、#22）
+    let canary = status
+        .as_ref()
+        .is_some_and(|s| s.destinations.is_empty() && venue.is_some())
+        .then(|| {
+            livecarrier_core::canary::judge(
+                &canary_file::read(),
+                livecarrier_sender::record::now_ms(),
+            )
+        })
+        .flatten();
     screen::decide(&Facts {
         sender: status.as_ref(),
         venue: venue.as_ref(),
@@ -827,6 +839,7 @@ fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
         encoder: pick,
         devices: devices.as_ref(),
         ffmpeg: &ffmpeg,
+        canary: canary.as_ref(),
     })
 }
 

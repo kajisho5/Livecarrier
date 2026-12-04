@@ -31,11 +31,11 @@ const BUTTON_X = 1150;
 const FIRST_ROW_Y = 177;
 const LAST_ROW_Y = 627;
 const ROW_STEP = 150;
-// 開始前の点検（見本 L3）。戻りの映像の下に、1行 31px で折り返して並べる。
-// 全部確かめられたときは見本と同じく 3 つと 1 つに折り返す幅。だめな項目があるときは横いっぱいに広げ、
-// 1項目を 540px までにして 2 行に収める（下に知らせの文を置くため）
+// 開始前の点検（見本 L3）。戻りの映像の下に、1行 32px で折り返して並べる。
+// 全部確かめられたときは見本と同じく折り返す幅。だめな項目があるときは横いっぱいに広げ、1項目を 540px までにする。
+// Livecanary の行（#22）は最後に足す。知らせの文は点検の行の下に続ける。
+// 5項目でだめな項目があると 3 行になりうるので、そのときは 1 行を 24px に詰めて知らせの文まで画面に収める
 const CHECKS_Y = RETURN_Y + FRAME_H + 13;
-const CHECK_H = 31;
 const CHECKS_CALM_W = 540;
 
 /** 行の真ん中の高さ。4つまでは見本の間隔、それより多ければ同じ高さに詰める。 */
@@ -87,6 +87,8 @@ export function Board({
   const onAir = s.top.kind === "on_air";
   const inputLine = words.input(s.input, s.compress, onAir);
   const editable = s.top.kind === "ready" || s.top.kind === "not_ready";
+  const calm = s.checks.every((c) => c.mark === "ok");
+  const tight = !calm && s.checks.length > 4;
   return (
     <div className="relative select-none" style={{ width: STAGE_W, height: STAGE_H }} lang={lang}>
       <TopBar venue={s.venue} small={words.topSmall(s.top)} big={words.topBig(s.top)}>
@@ -102,17 +104,25 @@ export function Board({
       <Caption y={RETURN_Y - 17} left={words.return} right={words.returnNote(s.return_video)} />
       <Frame y={RETURN_Y} text={words.returnFrame(s.return_video, onAir)} />
       {s.checks.length > 0 ? (
+        // 点検の行が折り返して増えても、知らせの文はその下に続ける
+        <div className="absolute" style={{ left: FRAME_X, top: CHECKS_Y, width: STAGE_W - FRAME_X * 2 }}>
         <ul
           aria-label={words.checksLabel}
-          className="absolute m-0 flex list-none flex-wrap gap-x-[22px] p-0"
-          style={{ left: FRAME_X, top: CHECKS_Y, width: s.checks.every((c) => c.mark === "ok") ? CHECKS_CALM_W : STAGE_W - FRAME_X * 2 }}
+          className="m-0 flex list-none flex-wrap gap-x-[22px] p-0"
+          style={{ width: calm ? CHECKS_CALM_W : STAGE_W - FRAME_X * 2 }}
         >
           {s.checks.map((c, i) => (
             <li key={i} style={{ maxWidth: CHECKS_CALM_W }}>
-              <CheckLine mark={c.mark} text={words.check(c)} />
+              <CheckLine mark={c.mark} text={words.check(c)} tight={tight} />
             </li>
           ))}
         </ul>
+          {notice !== null && (
+            <p role="alert" className="m-0 mt-[6px] text-[13px] leading-[18px] text-amber" style={{ width: 540 }}>
+              {notice}
+            </p>
+          )}
+        </div>
       ) : (
         <p
           className="absolute m-0 truncate text-[13px] leading-[18px]"
@@ -127,11 +137,11 @@ export function Board({
           {inputLine}
         </p>
       )}
-      {notice !== null && (
+      {notice !== null && s.checks.length === 0 && (
         <p
           role="alert"
           className="absolute m-0 text-[13px] leading-[18px] text-amber"
-          style={{ left: FRAME_X, top: s.checks.length > 0 ? CHECKS_Y + 2 * CHECK_H + 6 : RETURN_Y + FRAME_H + 42, width: 540 }}
+          style={{ left: FRAME_X, top: RETURN_Y + FRAME_H + 42, width: 540 }}
         >
           {notice}
         </p>
