@@ -6,7 +6,7 @@
 
 use livecarrier_core::ipc::{Refusal, Request, Response, PROTOCOL};
 use livecarrier_sender::client::Client;
-use livecarrier_sender::paths::APP_ID;
+use livecarrier_sender::paths::RUNTIME_DIR_NAME;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -30,7 +30,7 @@ impl Place {
     }
 
     fn runtime_dir(&self) -> PathBuf {
-        self.tmp.join(APP_ID)
+        self.tmp.join(RUNTIME_DIR_NAME)
     }
 
     fn sender(&self) -> Child {

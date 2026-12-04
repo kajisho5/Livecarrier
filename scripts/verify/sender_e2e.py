@@ -139,7 +139,8 @@ else:
         return [pid for pid, args in _ps() if args.startswith(p)]
 
     def runtime_dir() -> Path:
-        return Path(tempfile.gettempdir()) / APP_ID
+        # crates/sender/src/paths.rs の RUNTIME_DIR_NAME
+        return Path(tempfile.gettempdir()) / (APP_ID + ".sender")
 
 
 # ---------------------------------------------------------------- 受け口
