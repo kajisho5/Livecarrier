@@ -25,7 +25,7 @@ case "$target" in
     encoders="h264_videotoolbox aac"
     devices="avfoundation lavfi"
     ;;
-  *) echo "失敗: 対象は windows-x86_64 か macos-arm64 です（指定: $target）" >&2; exit 1 ;;
+  *) echo "失敗: 対象は windows-x86_64 か macos-arm64 です（指定: ${target}）" >&2; exit 1 ;;
 esac
 protocols="rtmp rtmps srt https tls file"
 muxers="flv hls mpegts"

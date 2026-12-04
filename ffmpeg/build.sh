@@ -26,7 +26,7 @@ out="$(cd "$4" && pwd)"
 case "$target" in
   windows-x86_64) exe=ffmpeg.exe ;;
   macos-arm64) exe=ffmpeg ;;
-  *) echo "失敗: 対象は windows-x86_64 か macos-arm64 です（指定: $target）" >&2; exit 1 ;;
+  *) echo "失敗: 対象は windows-x86_64 か macos-arm64 です（指定: ${target}）" >&2; exit 1 ;;
 esac
 
 if [ -n "$(ls -A "$work")" ]; then
@@ -51,10 +51,10 @@ fetch_pinned() {
   local got
   got="$(git -C "$work/$name" rev-parse HEAD)"
   if [ "$got" != "$commit" ]; then
-    echo "失敗: $name の $tag が固定したコミットと違います（固定: $commit、取得: $got）" >&2
+    echo "失敗: $name の $tag が固定したコミットと違います（固定: ${commit}、取得: ${got}）" >&2
     exit 1
   fi
-  echo "$name: $tag（$commit）"
+  echo "$name: ${tag}（${commit}）"
 }
 
 cmake_common=(-DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$(native_path "$deps")" -DCMAKE_INSTALL_LIBDIR=lib)
@@ -84,6 +84,8 @@ cp "$work/srt/LICENSE" "$out/licenses/libsrt-LICENSE.txt"
 if [ "$target" = windows-x86_64 ]; then
   # ---- libvpl（h264_qsv） ----
   fetch_pinned libvpl "$VPL_REPO" "$VPL_TAG" "$VPL_COMMIT"
+  # MinGW で組み立てられるようにする手直し（理由は ffmpeg/PINNED.md の「手直し」）
+  git -C "$work/libvpl" apply "$here/patches/libvpl-mingw-wcscpy_s.patch"
   cmake -S "$work/libvpl" -B "$work/libvpl-build" "${cmake_common[@]}" \
     -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_EXAMPLES=OFF
   cmake --build "$work/libvpl-build" --parallel "$jobs"
@@ -109,6 +111,7 @@ fi
 # 両方のOSで同じもの
 configure_args=(
   --disable-autodetect
+  --disable-iconv
   --disable-debug
   --disable-doc
   --disable-ffplay

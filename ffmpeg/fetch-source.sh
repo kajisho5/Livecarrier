@@ -32,11 +32,11 @@ status="$(gpg --batch --status-fd 1 --verify "$FFMPEG_TARBALL.asc" "$FFMPEG_TARB
 }
 cat gpg-verify.log
 if ! grep -q "^\[GNUPG:\] VALIDSIG $FFMPEG_KEY_FPR " <<<"$status"; then
-  echo "失敗: 署名した鍵の指紋が、固定した指紋（$FFMPEG_KEY_FPR）と違います" >&2
+  echo "失敗: 署名した鍵の指紋が、固定した指紋（${FFMPEG_KEY_FPR}）と違います" >&2
   echo "$status" >&2
   exit 1
 fi
-echo "署名: 正しい（鍵の指紋 $FFMPEG_KEY_FPR）"
+echo "署名: 正しい（鍵の指紋 ${FFMPEG_KEY_FPR}）"
 
 echo "$FFMPEG_SHA256  $FFMPEG_TARBALL" | sha256 -c -
 echo "SHA-256: 固定した値と一致"
