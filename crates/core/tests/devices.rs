@@ -326,12 +326,18 @@ fn status(session: bool, state: StateView) -> Status {
             profile_name: "サンプル会場A".into(),
             profile: "{}".into(),
             encoder: "libx264".into(),
+            outputs: vec!["main".into()],
         }),
+        on_air_sec: session.then_some(1),
         capture: CaptureView::Stopped,
         destinations: vec![DestinationView {
             id: "main".into(),
             label: "Example Live".into(),
             state,
+            kbps: None,
+            rate_history: Vec::new(),
+            dropped_at_ms: None,
+            next_try_sec: None,
         }],
     }
 }

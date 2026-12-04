@@ -36,6 +36,22 @@ impl Link {
         self.wanted = Some(session);
     }
 
+    /// 利用者が送出の最中に配信先を1つ始めた。送出役を立ち上げ直したときに、これも送り直す。
+    pub fn user_started_output(&mut self, output_id: &str) {
+        if let Some(w) = self.wanted.as_mut() {
+            if !w.outputs.iter().any(|o| o == output_id) {
+                w.outputs.push(output_id.to_owned());
+            }
+        }
+    }
+
+    /// 利用者が送出の最中に配信先を1つ止めた。
+    pub fn user_stopped_output(&mut self, output_id: &str) {
+        if let Some(w) = self.wanted.as_mut() {
+            w.outputs.retain(|o| o != output_id);
+        }
+    }
+
     /// 利用者が止めた。送り直さず、途切れも数えない。
     pub fn user_stopped(&mut self) {
         self.wanted = None;

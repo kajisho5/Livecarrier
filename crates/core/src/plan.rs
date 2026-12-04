@@ -45,6 +45,14 @@ pub fn enabled_outputs(profile: &Profile) -> Vec<&Output> {
     profile.outputs.iter().filter(|o| o.enabled).collect()
 }
 
+/// 送る配信先の `id`（[`enabled_outputs`] と同じ順）。
+pub fn enabled_ids(profile: &Profile) -> Vec<String> {
+    enabled_outputs(profile)
+        .iter()
+        .map(|o| o.id.clone())
+        .collect()
+}
+
 /// 行をまとめて作る。`ports` は送る配信先ごとの受け渡しの口（[`enabled_outputs`] と同じ順）。
 /// `key_for` は配信先のキーを鍵の保管場所から読む。
 pub fn plan(

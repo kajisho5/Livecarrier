@@ -3,6 +3,7 @@
 //! 使い方：`window_standin <送出役の実行ファイル> [<現場ファイル> <圧縮の部品>]`
 //! 現場ファイルを渡すと、つないだあとに送出を始める（送出役がもう送っていれば始めない）。
 //! 0.5 秒ごとに状態を1行ずつ標準出力に書く。止めるまで動き続ける。
+//! 標準入力に `stop_output <id>`・`start_output <id>` と1行書くと、その配信先だけを止める・始める（#11）。
 
 use livecarrier_core::ipc::StateView;
 use livecarrier_sender::client::{Notice, Supervisor};
@@ -22,7 +23,28 @@ fn main() {
     };
     let mut supervisor = Supervisor::new(sender).expect("a private folder");
     let mut started = start.is_none();
+    let (commands, typed) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            let Ok(line) = line else { break };
+            if commands.send(line).is_err() {
+                break;
+            }
+        }
+    });
     loop {
+        while let Ok(line) = typed.try_recv() {
+            let mut words = line.split_whitespace();
+            let r = match (words.next(), words.next()) {
+                (Some("stop_output"), Some(id)) => supervisor.stop_output(id.to_owned()),
+                (Some("start_output"), Some(id)) => supervisor.start_output(id.to_owned()),
+                _ => {
+                    println!("standin: unknown command {line:?}");
+                    continue;
+                }
+            };
+            println!("standin: {line} -> {r:?}");
+        }
         for notice in supervisor.poll() {
             let line = match &notice {
                 Notice::Status(s) => {
@@ -34,16 +56,26 @@ fn main() {
                     if !started {
                         if s.session.is_none() {
                             let (profile, encoder) = start.clone().unwrap();
-                            let r = supervisor.start(profile, encoder);
+                            // 「使う」になっている配信先をすべて始める（画面の「すべて始める」と同じ）
+                            let outputs = livecarrier_core::profile::read(&profile)
+                                .map(|p| livecarrier_core::plan::enabled_ids(&p))
+                                .unwrap_or_default();
+                            let r = supervisor.start(profile, encoder, outputs);
                             println!("standin: start -> {r:?}");
                         }
                         started = true;
                     }
+                    let rates: Vec<String> = s
+                        .destinations
+                        .iter()
+                        .filter_map(|d| d.kbps.map(|k| format!("{}:{k}kbps", d.id)))
+                        .collect();
                     format!(
-                        "status active={} capture={:?} {}",
+                        "status active={} capture={:?} {} | {}",
                         s.session.is_some(),
                         s.capture,
-                        states.join(" ")
+                        states.join(" "),
+                        rates.join(" ")
                     )
                 }
                 Notice::Gap { since, seconds } => format!(

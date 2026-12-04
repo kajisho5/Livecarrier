@@ -217,7 +217,7 @@ class Standin:
         cmd = [str(exe), str(sender)]
         if start:
             cmd += [str(start[0]), start[1]]
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                      errors="replace", env={**os.environ, "LIVECARRIER_TEST_KEY": TEST_KEY})
         threading.Thread(target=self._read, daemon=True).start()
@@ -231,6 +231,12 @@ class Standin:
             self.log.write(f"{t:8.2f} {line}")
             self.log.flush()
 
+    def command(self, line: str) -> None:
+        """窓の代わりに1行の命令を書く（stop_output <id>、start_output <id>）。"""
+        assert self.proc.stdin
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+
     def since(self, t: float) -> list[str]:
         with self.lock:
             return [line for at, line in self.lines if at >= t]
@@ -243,6 +249,8 @@ class Standin:
 
 SENDING = re.compile(r"status active=true capture=Running .*\bmain=sending\b")
 RETRYING = re.compile(r"status active=true .*\bmain=(reconnecting|connecting)\b")
+STOPPED_ONE = re.compile(r"status active=true capture=Running .*\bmain=stopped\b")
+RATE = re.compile(r"\bmain:(\d+)kbps\b")
 CONNECTED = re.compile(r"Connected \{ pid: (\d+) \}")
 SPAWNED = re.compile(r"Spawned \{ pid: (\d+) \}")
 GAP = re.compile(r"gap since=([\d.]+) seconds=([\d.]+)")
@@ -318,6 +326,32 @@ class Run:
         sending = self.wait_for(lambda: any(SENDING.search(x) for x in w.since(t)), 60)
         arriving = self.wait_for(lambda: self.receiver.count_since(t) > 0, 30)
         self.step("1c the destination comes back and sending resumes", bool(sending and arriving),
+                  seconds=round(self.now() - t, 1))
+
+        # 1d. 送っているあいだ、実測の速度が出る（#11）
+        # つなぎ直した直後は測れる長さに届かず「分からない」なので、測れるまで待つ
+        t = self.now()
+
+        def measured():
+            return [int(m.group(1)) for x in w.since(t) if (m := RATE.search(x))]
+
+        shown = self.wait_for(lambda: any(r > 0 for r in measured()), 15)
+        self.step("1d the measured rate is shown while sending", bool(shown),
+                  kbps=measured()[-3:], seconds=round(self.now() - t, 1))
+
+        # 1e. 配信先を1つだけ止めると、取り込みは動いたまま、その配信先には届かなくなる。始め直すと戻る（#11）
+        t = self.now()
+        w.command("stop_output main")
+        stopped = self.wait_for(lambda: any(STOPPED_ONE.search(x) for x in w.since(t)), 15)
+        time.sleep(5)
+        quiet = self.receiver.count_since(self.now() - 2) == 0
+        self.step("1e one destination is stopped while capture goes on", bool(stopped and quiet),
+                  seconds=round(self.now() - t, 1))
+        t = self.now()
+        w.command("start_output main")
+        sending = self.wait_for(lambda: any(SENDING.search(x) for x in w.since(t)), 60)
+        arriving = self.wait_for(lambda: self.receiver.count_since(t) > 0, 30)
+        self.step("1f the stopped destination is started again", bool(sending and arriving),
                   seconds=round(self.now() - t, 1))
 
         # 2. 窓の代わりを強制終了しても、送出は止まらない

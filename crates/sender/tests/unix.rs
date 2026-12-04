@@ -134,12 +134,24 @@ fn talks_to_the_window_and_quits_when_asked() {
             problem: KeyProblem::NoStore
         }
     );
+    // 送出を始めていなければ、配信先ごとの開始は断る（#11）
+    assert_eq!(
+        client
+            .request(Request::StartOutput {
+                output_id: "main".into()
+            })
+            .unwrap(),
+        Response::Refused {
+            reason: Refusal::NotSending
+        }
+    );
     // Linux は送出役の対象ではない（同梱の FFmpeg がない）。推測で動かさずに断る
     assert_eq!(
         client
             .request(Request::Start {
                 profile: "{}".into(),
-                encoder: "h264_mf".into()
+                encoder: "h264_mf".into(),
+                outputs: vec!["main".into()],
             })
             .unwrap(),
         Response::Refused {

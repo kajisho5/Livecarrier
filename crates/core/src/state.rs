@@ -10,6 +10,7 @@
 //! - 配信先がキーを受け付けなかったと確かに分かったときだけ「失敗」にする。止めるのは利用者だけ
 
 use crate::progress::{Block, Exit};
+use crate::rate::Rate;
 use crate::retry::{Backoff, RESET_AFTER};
 use std::time::Duration;
 
@@ -67,6 +68,10 @@ pub struct Destination {
     last_growth: Duration,
     /// 続けて送れ始めた時刻。
     sending_since: Option<Duration>,
+    /// 「送出中」から外れた時刻（切れた時刻）。また送れたら消す。
+    dropped_at: Option<Duration>,
+    /// 実測の速度（#11）。
+    rate: Rate,
 }
 
 impl Default for Destination {
@@ -87,11 +92,42 @@ impl Destination {
             last_size: None,
             last_growth: Duration::ZERO,
             sending_since: None,
+            dropped_at: None,
+            rate: Rate::new(),
         }
     }
 
     pub fn state(&self) -> State {
         self.state
+    }
+
+    /// 切れた時刻（「送出中」から外れて、まだ戻っていないときだけ）。
+    pub fn dropped_at(&self) -> Option<Duration> {
+        self.dropped_at
+    }
+
+    /// 実測の速度（kbps）。利用者が送りたいと言っていなければ `None`。
+    /// 処理が動いていなければ 0（送っていないと分かっている）。起動した直後で測れなければ `None`。
+    pub fn kbps(&self, now: Duration) -> Option<u32> {
+        if !self.wanted {
+            None
+        } else if !self.running {
+            Some(0)
+        } else {
+            self.rate.kbps(now)
+        }
+    }
+
+    /// 1 秒ごとの実測の速度（kbps）。古い順。
+    pub fn rate_history(&self) -> Vec<u32> {
+        self.rate.history()
+    }
+
+    /// 「送出中」から外れた。
+    fn drop_now(&mut self, now: Duration) {
+        if self.state == State::Sending {
+            self.dropped_at = Some(now);
+        }
     }
 
     /// 次に立ち上げ直す時刻（待っているときだけ）。
@@ -106,6 +142,7 @@ impl Destination {
         self.last_size = None;
         self.last_growth = now;
         self.sending_since = None;
+        self.rate.restart();
         Some(Action::Spawn)
     }
 
@@ -117,6 +154,8 @@ impl Destination {
         self.wanted = true;
         self.backoff.reset();
         self.state = State::Connecting;
+        self.dropped_at = None;
+        self.rate.clear();
         if self.running {
             // 止めている途中なら、終わったあとに立ち上げる
             self.respawn_at = Some(now);
@@ -131,6 +170,8 @@ impl Destination {
         self.state = State::Stopped;
         self.respawn_at = None;
         self.sending_since = None;
+        self.dropped_at = None;
+        self.rate.clear();
         if self.running && !self.killing {
             self.killing = true;
             Some(Action::Kill)
@@ -157,6 +198,7 @@ impl Destination {
         let Some(size) = block.total_size else {
             return; // 分からない。増えたとは見なさない
         };
+        self.rate.sample(size, now);
         let grew = match self.last_size {
             Some(last) => size > last,
             None => size > 0,
@@ -169,6 +211,7 @@ impl Destination {
         if self.state != State::Sending {
             self.state = State::Sending;
             self.sending_since = Some(now);
+            self.dropped_at = None;
         }
         if let Some(since) = self.sending_since {
             if now.saturating_sub(since) >= RESET_AFTER {
@@ -190,6 +233,7 @@ impl Destination {
             // 止めている途中に、利用者がもう一度始めた。前の処理の終わり方は見ない
             return self.spawn(now);
         }
+        self.drop_now(now);
         if exit == Exit::AuthRejected {
             self.wanted = false;
             self.respawn_at = None;
@@ -203,12 +247,16 @@ impl Destination {
 
     /// 時間が進んだ。ふだんは進み具合と同じくらいの間隔（0.5 秒ほど）で呼ぶ。
     pub fn tick(&mut self, now: Duration) -> Option<Action> {
+        if self.wanted {
+            self.rate.tick(now, self.running);
+        }
         if self.running {
             if !self.wanted || self.killing {
                 return None;
             }
             let quiet = now.saturating_sub(self.last_growth);
             if self.state == State::Sending && quiet >= SHOW_STALL {
+                self.drop_now(now);
                 self.state = State::Reconnecting;
                 self.sending_since = None;
             }

@@ -281,11 +281,41 @@ impl Supervisor {
             .request(Request::Start {
                 profile: session.profile.clone(),
                 encoder: session.encoder.clone(),
+                outputs: session.outputs.clone(),
             })
     }
 
-    /// 利用者が始めた。
-    pub fn start(&mut self, profile: String, encoder: String) -> io::Result<Response> {
+    fn ask(&self, request: Request) -> io::Result<Response> {
+        self.client
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no sender"))?
+            .request(request)
+    }
+
+    /// 利用者が送出の最中に配信先を1つ始めた。
+    pub fn start_output(&mut self, output_id: String) -> io::Result<Response> {
+        let r = self.ask(Request::StartOutput {
+            output_id: output_id.clone(),
+        })?;
+        if r == (Response::Started {}) {
+            self.link.user_started_output(&output_id);
+        }
+        Ok(r)
+    }
+
+    /// 利用者が送出の最中に配信先を1つ止めた。
+    pub fn stop_output(&mut self, output_id: String) -> io::Result<Response> {
+        self.link.user_stopped_output(&output_id);
+        self.ask(Request::StopOutput { output_id })
+    }
+
+    /// 利用者が始めた。`outputs` は始める配信先の `id`。
+    pub fn start(
+        &mut self,
+        profile: String,
+        encoder: String,
+        outputs: Vec<String>,
+    ) -> io::Result<Response> {
         let mut ignored = Vec::new();
         if !self.ensure(&mut ignored) {
             return Err(io::Error::new(
@@ -300,6 +330,7 @@ impl Supervisor {
             profile_name,
             profile,
             encoder,
+            outputs,
         };
         let r = self.send_start(&session)?;
         match &r {
