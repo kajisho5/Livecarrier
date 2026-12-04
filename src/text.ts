@@ -127,7 +127,7 @@ const EN: Words = {
   return: "Return",
   returnNote: (r) => (r === null ? "" : r.kind === "from" ? `from ${r.label}` : "not set"),
   returnFrame: (r, onAir) =>
-    r === null || r.kind === "not_set"
+    r !== null && r.kind === "not_set"
       ? "Not set"
       : onAir
         ? "Return is not checked yet"
@@ -201,7 +201,7 @@ const JA: Words = {
   return: "戻り",
   returnNote: (r) => (r === null ? "" : r.kind === "from" ? `${r.label} から受け取った映像` : "未設定"),
   returnFrame: (r, onAir) =>
-    r === null || r.kind === "not_set"
+    r !== null && r.kind === "not_set"
       ? "未設定"
       : onAir
         ? "戻りの映像はまだ確かめていません"

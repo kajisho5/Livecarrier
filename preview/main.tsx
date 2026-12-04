@@ -1,9 +1,27 @@
 // 撮影用の見本データ（製品には入らない）。名前はすべて架空のもの。
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import type { Compress, Detail, InputView, Line, Mark, Protocol, Row, Screen, Slot, Top } from "../src/backend";
+import type {
+  Compress,
+  Detail,
+  EditApi,
+  InputEdit,
+  InputView,
+  Line,
+  Mark,
+  Picture,
+  Problem,
+  Protocol,
+  Row,
+  Screen,
+  Slot,
+  Top,
+  VenueFile,
+} from "../src/backend";
+import { EDIT_WORDS } from "../src/editText";
 import { WORDS, type Lang } from "../src/text";
-import { Board } from "../src/view/Board";
+import { Board, type Opening } from "../src/view/Board";
+import { Editor, type Pane } from "../src/view/Editor";
 import "../src/index.css";
 
 type Kind = "ok" | "retrying" | "idle" | "ready" | "missing" | "unknown_key" | "connecting" | "key_rejected" | "could_not_start";
@@ -155,16 +173,161 @@ const SCENES: Record<string, () => Screen> = {
     }),
 };
 
+// ---------------------------------------------------------------------------
+// 現場の編集（L10・L6）の見本
+
+const PICTURES: Picture[] = [
+  { width: 1920, height: 1080, fps: "60000/1001", fps_label: "59.94" },
+  { width: 1920, height: 1080, fps: "60", fps_label: "60" },
+  { width: 1280, height: 720, fps: "30", fps_label: "30" },
+];
+
+function venueFile(name: string): VenueFile {
+  const out = (id: string, slot: Slot, label: string, protocol: "srt" | "rtmps" | "rtmp", url: string, ret: string | null) => ({
+    id,
+    slot,
+    label,
+    protocol,
+    url,
+    key_ref: id,
+    enabled: true,
+    return_url: ret,
+  });
+  return {
+    name,
+    role: "main",
+    input: { kind: "device", video: "Delta Capture 4K", audio: "Nimbus Audio 8" },
+    video: { width: 1920, height: 1080, fps: "60000/1001", bitrate_kbps: 6000, keyframe_sec: 2 },
+    audio: { bitrate_kbps: 160, sample_rate: 48000, channels: 2 },
+    outputs: [
+      out("main", "main", "Example Live", "srt", "srt://ingest.example.invalid:9000", "https://cdn.example.invalid/live/a.m3u8"),
+      out("backup", "backup", "Example Live B", "rtmps", "rtmps://backup.example.invalid/live", null),
+      out("tube", "extra", "Sample Tube", "rtmps", "rtmps://live.example.invalid/app", null),
+      out("demo", "extra", "Demo Stream", "rtmp", "rtmp://demo.example.invalid/live", null),
+    ],
+    monitor: { silence_sec: 10, freeze_sec: 10, black_sec: 10, audio_target_lufs: -24, alarm_sound: true },
+  };
+}
+
+const FOUND: InputEdit = {
+  video_choices: { state: "known", names: ["Delta Capture 4K"] },
+  audio_choices: { state: "known", names: ["Nimbus Audio 8"] },
+  pictures: PICTURES,
+  checks: [
+    { mark: "ok", say: { kind: "video_offers", name: "Delta Capture 4K", width: 1920, height: 1080, fps: "59.94" } },
+    { mark: "ok", say: { kind: "audio_found", name: "Nimbus Audio 8" } },
+    { mark: "ok", say: { kind: "compressor", compress: { kind: "chosen", label: "NVENC" } } },
+  ],
+};
+
+type EditScene = { v: VenueFile; input: InputEdit; first: Pane; problems?: Problem[]; key?: boolean };
+
+const EDIT_SCENES: Record<string, () => EditScene> = {
+  L10: () => ({ v: venueFile("Sample Venue A"), input: FOUND, first: { kind: "input" } }),
+  L10_missing: () => ({
+    v: venueFile("Sample Venue A"),
+    input: {
+      ...FOUND,
+      checks: [
+        { mark: "look", say: { kind: "video_does_not_offer", name: "Delta Capture 4K", width: 1920, height: 1080, fps: "59.94" } },
+        { mark: "look", say: { kind: "audio_missing", name: "Nimbus Audio 8" } },
+        { mark: "unknown", say: { kind: "compressor", compress: { kind: "checking" } } },
+      ],
+    },
+    first: { kind: "input" },
+    problems: [
+      { path: "video.bitrate_kbps", kind: { kind: "wrong_type", expected: "integer" } },
+      { path: "monitor.silence_sec", kind: { kind: "not_positive" } },
+    ],
+  }),
+  L10_test: () => {
+    const v = venueFile("Sample Venue A");
+    v.input = { kind: "test" };
+    return {
+      v,
+      input: { ...FOUND, checks: [{ mark: "ok", say: { kind: "test_signal" } }, FOUND.checks[2]] },
+      first: { kind: "input" },
+    };
+  },
+  L6: () => ({ v: venueFile("Sample Venue A"), input: FOUND, first: { kind: "output", id: "main" }, key: true }),
+  L6_problems: () => {
+    const v = venueFile("Sample Venue A");
+    v.outputs[1].url = "srt://backup.example.invalid";
+    return {
+      v,
+      input: FOUND,
+      first: { kind: "output", id: "backup" },
+      problems: [
+        { path: "outputs[1].url", kind: { kind: "scheme_mismatch", expected: "rtmps" } },
+        { path: "outputs[1].return_url", kind: { kind: "return_scheme_not_allowed" } },
+      ],
+    };
+  },
+  L6_worst: () => {
+    const v = venueFile("サンプル会場A 定例配信 2026 年 12 月 4 日 夜の部 第二部 とても長い現場の名前");
+    for (let i = 0; i < 8; i++) {
+      v.outputs.push({ ...v.outputs[3], id: `dest-${i + 1}`, key_ref: `dest-${i + 1}`, label: `Example Live メイン配信 長い名前の配信先 その${i + 2}` });
+    }
+    v.outputs[0].label = "W".repeat(40);
+    v.outputs[0].url = "srt://ingest.example.invalid:9000?latency=2000000&maxbw=1000000000&a=very-long-option-value";
+    return { v, input: FOUND, first: { kind: "output", id: "main" }, key: false };
+  },
+};
+
 const q = new URLSearchParams(location.search);
 const lang = (q.get("lang") === "ja" ? "ja" : "en") as Lang;
-const make = SCENES[q.get("scene") ?? "L1"] ?? SCENES.L1;
-const s = make();
-if (lang === "ja" && s.venue === "Sample Venue A") s.venue = "サンプル会場A";
-const notice = q.get("notice") === "1" ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } }) : null;
+const sceneName = q.get("scene") ?? "L1";
 const noop = () => {};
+const root = createRoot(document.getElementById("root")!);
+const ew = EDIT_WORDS[lang];
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <Board s={s} lang={lang} words={WORDS[lang]} notice={notice} on={{ startAll: noop, stopAll: noop, start: noop, stop: noop }} />
-  </StrictMode>,
-);
+if (sceneName in EDIT_SCENES) {
+  const e = EDIT_SCENES[sceneName]();
+  if (lang === "ja" && e.v.name === "Sample Venue A") e.v.name = "サンプル会場A";
+  const s = screen({ kind: "ready" }, []);
+  const never = new Promise<never>(() => {});
+  const api: EditApi = {
+    venue: () => Promise.resolve(e.v),
+    setVenue: () => Promise.resolve(),
+    freshOutputId: () => Promise.resolve("dest-99"),
+    inputEdit: () => Promise.resolve(e.input),
+    listDevices: () => never,
+    saveKey: () => Promise.resolve({ result: "saved" }),
+    deleteKey: () => Promise.resolve({ result: "deleted", existed: true }),
+    keyState: () => Promise.resolve({ result: "state", present: e.key ?? false }),
+  };
+  root.render(
+    <StrictMode>
+      <Editor s={s} initial={e.v} lang={lang} words={WORDS[lang]} ew={ew} api={api} onDone={noop} first={e.first} shownProblems={e.problems} />
+    </StrictMode>,
+  );
+} else {
+  const make = SCENES[sceneName] ?? SCENES.L1;
+  const s = make();
+  if (lang === "ja" && s.venue === "Sample Venue A") s.venue = "サンプル会場A";
+  const notice = q.get("notice") === "1" ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } }) : null;
+  const opening: Opening =
+    q.get("opening") === "1"
+      ? {
+          message: ew.opened({ kind: "problems", problems: [] }) ?? "",
+          lines: [
+            `outputs[0].url: ${ew.problem({ path: "outputs[0].url", kind: { kind: "secret_in_url" } })}`,
+            `outputs[1]: ${ew.problem({ path: "outputs[1]", kind: { kind: "missing" } })}`,
+            `video.fps: ${ew.problem({ path: "video.fps", kind: { kind: "bad_fps" } })}`,
+          ],
+        }
+      : null;
+  root.render(
+    <StrictMode>
+      <Board
+        s={s}
+        lang={lang}
+        words={WORDS[lang]}
+        ew={ew}
+        notice={notice}
+        opening={opening}
+        on={{ startAll: noop, stopAll: noop, start: noop, stop: noop, edit: noop, open: noop, make: noop }}
+      />
+    </StrictMode>,
+  );
+}

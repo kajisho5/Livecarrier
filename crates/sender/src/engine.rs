@@ -165,9 +165,10 @@ impl Engine {
             }
             // 鍵の保管場所への頼みは、窓とのつながりごとの処理で答える（`keys::answer`）。
             // 鍵の保管場所が待たせても、FFmpeg の見張りを止めないため。ここには来ない
-            Request::SaveKey { .. } | Request::DeleteKey { .. } | Request::KeyState { .. } => {
-                Response::BadRequest {}
-            }
+            Request::SaveKey { .. }
+            | Request::DeleteKey { .. }
+            | Request::KeyState { .. }
+            | Request::MoveKey { .. } => Response::BadRequest {},
         }
     }
 

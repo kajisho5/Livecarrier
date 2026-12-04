@@ -116,3 +116,28 @@ export function PillButton({ label, primary, onPress }: { label: string; primary
     </button>
   );
 }
+
+/** 鍵の丸い押す物（44px、輪郭だけ）。かかっていれば閉じた鍵、編集中は開いた鍵（見本 L6・L10）。 */
+export function LockButton({ open, label, onPress }: { open: boolean; label: string; onPress: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={open}
+      onClick={onPress}
+      className="flex size-11 shrink-0 items-center justify-center rounded-full border-[1.5px] border-edge transition-transform duration-100 hover:bg-raised active:scale-[0.96]"
+    >
+      <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true">
+        <rect x="1.5" y="7" width="11" height="8" rx="1.5" fill="var(--color-ink)" />
+        <path
+          d={open ? "M4 7V4.6a3 3 0 0 1 5.8-1.1" : "M4 7V4.6a3 3 0 0 1 6 0V7"}
+          fill="none"
+          stroke="var(--color-ink)"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+    </button>
+  );
+}

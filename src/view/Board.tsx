@@ -1,8 +1,10 @@
-// 送出の画面（見本 L1・L2・L3・L8）。1200×760 の図として描き、窓の大きさに合わせて拡大・縮小する。
+// 送出の画面（見本 L1・L2・L3・L8）と、現場ファイルがないときの画面（L9）。1200×760 の図として描き、窓の大きさに合わせて拡大・縮小する。
 // 何を出すかは中核が決める（`Screen`）。ここでは位置と言葉だけを決める。
+import type { ReactNode } from "react";
 import type { Row, Screen } from "../backend";
+import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
-import { lineStyle, MarkGlyph, PillButton, RoundButton, troubleColor } from "./parts";
+import { LockButton, lineStyle, MarkGlyph, PillButton, RoundButton, troubleColor } from "./parts";
 import symbol from "../../assets/logo/symbol-white.svg";
 
 export const STAGE_W = 1200;
@@ -40,30 +42,48 @@ export type Handlers = {
   stopAll(): void;
   start(id: string): void;
   stop(id: string): void;
+  /** 現場を編集する（送っていないときだけ出す）。 */
+  edit(): void;
+  /** 現場ファイルを開く（L9）。 */
+  open(): void;
+  /** 新しい現場を作る（L9）。 */
+  make(): void;
 };
+
+/** 現場ファイルを開いた結果の文（L9 の押す物の下）。開けたら出さない。 */
+export type Opening = { message: string; lines: string[] } | null;
 
 export function Board({
   s,
   lang,
   words,
+  ew,
   notice,
+  opening,
   on,
 }: {
   s: Screen;
   lang: Lang;
   words: Words;
+  ew: EditWords;
   notice: string | null;
+  opening: Opening;
   on: Handlers;
 }) {
   const ys = rowCenters(s.rows.length);
   const onAir = s.top.kind === "on_air";
   const inputLine = words.input(s.input, s.compress, onAir);
+  const editable = s.top.kind === "ready" || s.top.kind === "not_ready";
   return (
     <div className="relative select-none" style={{ width: STAGE_W, height: STAGE_H }} lang={lang}>
-      <TopBar s={s} words={words} on={on} />
+      <TopBar venue={s.venue} small={words.topSmall(s.top)} big={words.topBig(s.top)}>
+        {editable && <LockButton open={false} label={ew.editVenue} onPress={on.edit} />}
+        {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
+        {s.action === "stop_all" && <PillButton label={words.stopAll} primary={false} onPress={on.stopAll} />}
+      </TopBar>
 
       <Caption y={OUT_Y - 17} left={words.out} right={words.outNote} />
-      <Frame y={OUT_Y} text={words.outFrame} />
+      <Frame y={OUT_Y} text={s.input === null ? ew.noInputYet : words.outFrame} />
       <Caption y={RETURN_Y - 17} left={words.return} right={words.returnNote(s.return_video)} />
       <Frame y={RETURN_Y} text={words.returnFrame(s.return_video, onAir)} />
       <p
@@ -88,6 +108,8 @@ export function Board({
         </p>
       )}
 
+      {s.top.kind === "no_venue" && <OpenPanel ew={ew} opening={opening} on={on} />}
+
       <Tree s={s} ys={ys} />
       {s.rows.map((r, i) => (
         <RowView key={r.id} r={r} y={ys[i]} lang={lang} words={words} on={on} />
@@ -96,27 +118,66 @@ export function Board({
   );
 }
 
-function TopBar({ s, words, on }: { s: Screen; words: Words; on: Handlers }) {
-  const small = words.topSmall(s.top);
+/** いちばん上の帯。印・名前・現場の名前と、右に状態の1文と押す物。 */
+export function TopBar({
+  venue,
+  small,
+  big,
+  children,
+}: {
+  venue: string | null;
+  small: string;
+  big: string;
+  children?: ReactNode;
+}) {
   return (
     <div className="absolute flex items-center" style={{ left: FRAME_X, right: 28, top: 16, height: 44 }}>
       <img src={symbol} alt="" width={26} height={26} className="block" />
       <span data-app-name className="ml-3 text-[15px] font-semibold">
         Livecarrier
       </span>
-      {s.venue !== null && (
-        <span className="ml-3 max-w-[420px] truncate text-[15px] text-mute" title={s.venue}>
-          {s.venue}
+      {venue !== null && (
+        <span className="ml-3 max-w-[420px] truncate text-[15px] text-mute" title={venue}>
+          {venue}
         </span>
       )}
       <div className="ml-auto flex items-center gap-3">
-        {small !== "" && <span className="mt-2 text-[14px] text-mute">{small}</span>}
+        {small !== "" && <span className="mt-2 whitespace-nowrap text-[14px] text-mute">{small}</span>}
         <span className="whitespace-nowrap font-condensed text-[34px] font-semibold leading-[44px] tabular-nums tracking-[-0.2px]">
-          {words.topBig(s.top)}
+          {big}
         </span>
-        {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
-        {s.action === "stop_all" && <PillButton label={words.stopAll} primary={false} onPress={on.stopAll} />}
+        {children}
       </div>
+    </div>
+  );
+}
+
+/** 現場ファイルがないとき（見本 L9）。右側に、開くか新しく作るかを出す。 */
+function OpenPanel({ ew, opening, on }: { ew: EditWords; opening: Opening; on: Handlers }) {
+  const shownLines = opening?.lines.slice(0, 6) ?? [];
+  const more = (opening?.lines.length ?? 0) - shownLines.length;
+  return (
+    <div className="absolute" style={{ left: TEXT_X, top: 268, width: 520 }}>
+      <h1 className="m-0 text-[24px] font-semibold leading-[32px]">{ew.openTitle}</h1>
+      <p className="m-0 mt-[10px] text-[15px] leading-[23px] text-mute">{ew.openAbout}</p>
+      <div className="mt-[28px] flex gap-3">
+        <PillButton label={ew.openButton} primary onPress={on.open} />
+        <PillButton label={ew.newButton} primary={false} onPress={on.make} />
+      </div>
+      {opening !== null && (
+        <div role="alert" className="mt-5 text-[13px] leading-[19px] text-amber">
+          <p className="m-0">{opening.message}</p>
+          {shownLines.map((l, i) => (
+            <p key={i} className="m-0 truncate" title={l}>
+              {l}
+            </p>
+          ))}
+          {more > 0 && <p className="m-0">+{more}</p>}
+        </div>
+      )}
+      <p className="m-0 mt-[33px] text-[13px] leading-[20px] text-mute" style={{ width: 380 }}>
+        {ew.keysNote}
+      </p>
     </div>
   );
 }

@@ -7,6 +7,7 @@
 pub mod args;
 pub mod clock;
 pub mod devices;
+pub mod edit;
 pub mod ipc;
 pub mod keys;
 pub mod link;
