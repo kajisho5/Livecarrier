@@ -8,7 +8,7 @@ use crate::hash::check_pinned;
 use crate::keys::KeySource;
 use livecarrier_core::args::{capture, forward, Os, VideoEncoder};
 use livecarrier_core::ipc::{
-    CaptureView, DestinationView, Refusal, Request, Response, Session, Status, PROTOCOL,
+    Awake, CaptureView, DestinationView, Refusal, Request, Response, Session, Status, PROTOCOL,
 };
 use livecarrier_core::pinned;
 use livecarrier_core::plan::enabled_outputs;
@@ -71,6 +71,8 @@ struct Running {
     dests: Vec<DestUnit>,
     /// 利用者が止めた。処理が全部終わったら片付ける。
     stopping: bool,
+    /// スリープを防ぐ頼み（#12）。`Running` を片付けると取り下げる。頼めなかったら `None`。
+    awake: Option<crate::awake::Awake>,
 }
 
 pub struct Engine {
@@ -247,6 +249,13 @@ impl Engine {
             },
             dests,
             stopping: false,
+            awake: match crate::awake::hold() {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    log(format_args!("could not keep the PC awake: {e}"));
+                    None
+                }
+            },
         };
         log(format_args!(
             "starting {} with {} of {} destination(s)",
@@ -536,6 +545,7 @@ impl Engine {
                 on_air_sec: None,
                 capture: CaptureView::Stopped,
                 destinations: Vec::new(),
+                awake: Awake::Off,
             },
             Some(r) => Status {
                 // 送り直しに使うので、失敗で終わった配信先は「送っていた」に入れない
@@ -575,6 +585,11 @@ impl Engine {
                         }
                     })
                     .collect(),
+                awake: if r.awake.is_some() {
+                    Awake::Held
+                } else {
+                    Awake::Failed
+                },
             },
         }
     }

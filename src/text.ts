@@ -45,6 +45,9 @@ export type Words = {
   topBig(top: Top): string;
   startAll: string;
   stopAll: string;
+  /** 送出中のスリープ防止の印の説明（held は読み上げ用、failed は画面にも出す）。 */
+  awakeHeld: string;
+  awakeFailed: string;
   start(label: string): string;
   stop(label: string): string;
   out: string;
@@ -119,6 +122,8 @@ const EN: Words = {
     })[t.kind],
   startAll: "Start all",
   stopAll: "Stop all",
+  awakeHeld: "This PC will not sleep while sending",
+  awakeFailed: "Sleep not blocked",
   start: (label) => `Start ${label}`,
   stop: (label) => `Stop ${label}`,
   out: "Out",
@@ -193,6 +198,8 @@ const JA: Words = {
     })[t.kind],
   startAll: "すべて開始",
   stopAll: "すべて停止",
+  awakeHeld: "送出中はこのPCをスリープさせません",
+  awakeFailed: "スリープを止められません",
   start: (label) => `${label} を開始`,
   stop: (label) => `${label} を停止`,
   out: "送出",

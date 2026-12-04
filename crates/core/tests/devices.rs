@@ -5,7 +5,9 @@
 //! GitHub Actions で実際に動かした出力は `docs/verification/2026-12-devices.md` にある。機器名は架空の名前。
 
 use livecarrier_core::devices::*;
-use livecarrier_core::ipc::{CaptureView, DestinationView, Refusal, Session, StateView, Status};
+use livecarrier_core::ipc::{
+    Awake, CaptureView, DestinationView, Refusal, Session, StateView, Status,
+};
 
 const DSHOW_LIST: &str = r#"[dshow @ 000001d2c3a4b5c0] [info] "Delta Capture 4K" (video, audio)
 [dshow @ 000001d2c3a4b5c0] [info]   Alternative name "@device_pnp_\\?\usb#vid_0000&pid_0001&mi_00#7&1a2b3c4d&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global"
@@ -339,6 +341,7 @@ fn status(session: bool, state: StateView) -> Status {
             dropped_at_ms: None,
             next_try_sec: None,
         }],
+        awake: Awake::Off,
     }
 }
 

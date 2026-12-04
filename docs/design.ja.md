@@ -260,6 +260,13 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
 - 送出中はPCをスリープさせない。
 - 開始前の点検：機器が見つかるか／キーが入っているか／圧縮の機能があるか／FFmpeg の指紋が合うか。1つでも「分からない」「だめ」なら、どれかを示して始めない。
 - 開始前の試し圧縮：本番と同じ設定で数秒だけ圧縮し、このPCが実時間で圧縮し続けられるかを確かめる。間に合わなければ、実測の値と理由を出して始めない。試す秒数と合格の境目は #36 の検証で決める。
+- スリープ防止の決まり（#12 で決めた。2026-12-04）
+  - 送出役が送り始めるときに OS へ頼み、送出の処理が全部終わって片付けたときに取り下げる（`crates/sender/src/awake.rs`）。送出役が落ちても頼みが残らない方法を使う
+  - Windows：電源の要求（`PowerCreateRequest`・`PowerSetRequest` の `PowerRequestSystemRequired`）。処理が落ちたときに要求が消えることは文書に書かれていないので、CI で処理を強制終了し、`powercfg /requests` から消えることを確かめる（`scripts/verify/awake_check.py`）。根拠：https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-powersetrequest （2026-12-04 確認）
+  - macOS：`/usr/bin/caffeinate -i -w <送出役の処理の番号>` を起動する。`-w` は、その処理が終わったら頼みも取り下げる（`man caffeinate`）。CI で処理を強制終了し、`pmset -g assertions` から消えることと caffeinate が残らないことを確かめる
+  - 頼めなかったときも送出は続ける。上の帯の印をアンバーにして「スリープを止められません」と出す。頼めたときは見本 L2 の画面とチェックの印だけを出す。送っていないときは印を出さない（頼んでいないので）
+  - 画面を消さないようにはしない。蓋を閉じる・電源の押す物を押すなど、人がスリープさせることは止められない（Windows の文書のとおり）
+  - Windows の文書には、モダンスタンバイの PC がバッテリーで動いているときは、スリープまでの時間を過ぎて 5 分たつと要求が打ち切られるとある。電源につないで使う
 
 ### 7.6 PC2台の二重化と自動の引き継ぎ
 
@@ -482,7 +489,7 @@ docs             設計書、検証の記録、リリースノート
 - 配信先ごとの開始・停止（#11、9.2）：取り込み・圧縮は「すべて止める」まで動かし続け、配信先ごとの送り出しだけを起動・停止する。取り込み・圧縮は始めていない配信先の受け渡しの口にも送る。送出役が落ちて立ち上げ直したときは、送っていた配信先だけを送り直す
 - 状態の答えに、画面に出す値を載せる（#11）：配信先ごとの実測の速度と直近 60 秒の速度の並び、切れた時刻、次に試すまでの秒数、送出を始めてからの秒数。速度は FFmpeg の進み具合の `total_size` の増え方から直近 3 秒で測る（`crates/core/src/rate.rs`）。始めていない配信先は値なし、処理が動いていなければ 0、起動した直後で測れなければ値なし
 - 窓なしで送出役を操作する手段（コマンドなど）は作らない
-- スリープ防止は #12、閉じるときの確認は #12、記録の形は #13 で作る。それまでは、窓を閉じても送出役は送り続ける
+- スリープ防止は送出役が受け持つ（7.5）。閉じるときの確認は #12、記録の形は #13 で作る。それまでは、窓を閉じても送出役は送り続ける
 - 根拠：https://learn.microsoft.com/windows/win32/procthread/job-objects 、https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-createnamedpipea 、https://learn.microsoft.com/windows/win32/ipc/named-pipe-security-and-access-rights 、https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getnamedpipeserverprocessid （2026-12-04 確認）
 
 ### 10.2 機器の一覧（#9、2026-12-04 に決定）

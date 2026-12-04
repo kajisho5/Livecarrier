@@ -15,7 +15,7 @@ const SHOTS = [
   ["L1", "en"], ["L2", "en"], ["L3", "en"], ["L1", "ja"],
   ["one", "en"], ["three", "en"], ["six", "en"], ["six_ready", "ja"],
   ["stopped", "en"], ["stopped", "ja"], ["capture_restarting", "en"], ["not_ready", "en"], ["not_ready", "ja"],
-  ["no_compressor", "ja"], ["no_return", "ja"], ["test_signal", "en"], ["stopping", "en"], ["unknown", "ja"],
+  ["no_compressor", "ja"], ["no_sleep_block", "en"], ["no_sleep_block", "ja"], ["no_return", "ja"], ["test_signal", "en"], ["stopping", "en"], ["unknown", "ja"],
   ["no_venue", "en"], ["worst", "en"], ["worst", "ja"], ["L3", "ja"],
   ["no_venue", "ja"], ["no_venue", "en", "opening=1"], ["no_venue", "ja", "opening=1"],
   ["L10", "en"], ["L10", "ja"], ["L10_missing", "en"], ["L10_missing", "ja"], ["L10_test", "en"],

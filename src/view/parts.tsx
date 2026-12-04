@@ -141,3 +141,24 @@ export function LockButton({ open, label, onPress }: { open: boolean; label: str
     </button>
   );
 }
+
+/** 送出中のスリープ防止の印（見本 L2 の画面とチェック）。止められなかったときはアンバーにして文も出す。 */
+export function AwakeMark({ awake, held, failed }: { awake: "off" | "held" | "failed"; held: string; failed: string }) {
+  if (awake === "off") return null;
+  const bad = awake === "failed";
+  const color = bad ? "var(--color-amber)" : "var(--color-ink)";
+  return (
+    <span className="flex items-center gap-2" role="img" aria-label={bad ? failed : held} title={bad ? failed : held}>
+      <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true" className="shrink-0">
+        <rect x="1.8" y="2.8" width="17.4" height="11.4" rx="2" fill="none" stroke={color} strokeWidth="1.6" />
+        <path d="M7 17.8h7M10.5 14.2v3.6" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
+        {bad ? (
+          <path d="M28 4.5v6.5M28 14.6v.4" stroke={color} strokeWidth="2" strokeLinecap="round" />
+        ) : (
+          <path d="m24 9.6 2.7 2.7 5.3-5.6" fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        )}
+      </svg>
+      {bad && <span className="whitespace-nowrap text-[13px] text-amber">{failed}</span>}
+    </span>
+  );
+}
