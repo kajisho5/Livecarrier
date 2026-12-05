@@ -5,12 +5,14 @@
 // 現場ファイル（#11、見本 L9・L10・L6）は、開く・新しく作る・直すを窓が受ける。使えるかは中核の `profile::read` で確かめる。
 // 直した中身は、そのたびに現場ファイルへ保存する（#47、`livecarrier_sender::save`）。途中で落ちても前の中身か新しい中身のどちらかが残る。
 // 送っている映像の監視（#14）は窓のスレッドで動かす（`monitor`）。送出役は監視の口を知らせるだけで、監視が落ちても送出には触れない。
+// 戻りの映像の監視（#15）も窓のスレッドで動かす（`return_monitor`）。送出役には何も頼まない。
 // 配信キー（#10）は送出役が鍵の保管場所に保存する。窓は保存するときだけキーを送出役に渡し、自分では書かない・覚えない・記録しない。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod canary_file;
 mod monitor;
 mod records;
+mod return_monitor;
 
 use livecarrier_core::args::VideoEncoder;
 use livecarrier_core::check::{pre_start, Fingerprint, Picked};
@@ -45,6 +47,8 @@ struct Shared {
     status: Mutex<Option<Status>>,
     /// 送っている映像の監視（#14）。監視のスレッドが書き、画面が読む。
     monitor: Arc<Mutex<monitor::Latest>>,
+    /// 戻りの映像の監視（#15）。監視のスレッドが書き、画面が読む。
+    return_monitor: Arc<Mutex<return_monitor::Latest>>,
     /// 機器の一覧を取る・圧縮の部品を試す最中か。一度に1つだけ行い、行っているあいだは送出を始めない。
     listing: Mutex<()>,
     /// アプリの記録のファイル。
@@ -845,6 +849,21 @@ fn monitor_image(shared: tauri::State<'_, Arc<Shared>>) -> tauri::ipc::Response 
     tauri::ipc::Response::new(jpeg.map(|j| j.as_ref().clone()).unwrap_or_default())
 }
 
+/// 戻りの映像の監視の様子（#15）。画面は 0.5 秒ごとに受け取る。
+#[tauri::command]
+fn return_view(shared: tauri::State<'_, Arc<Shared>>) -> return_monitor::View {
+    let wanted = return_monitor::wanted(lock(&shared.status).as_ref());
+    lock(&shared.return_monitor).view(wanted)
+}
+
+/// 戻りの映像の画像（JPEG）。出していなければ空。画面は画像の番号が変わったときだけ受け取る。
+#[tauri::command]
+fn return_image(shared: tauri::State<'_, Arc<Shared>>) -> tauri::ipc::Response {
+    let wanted = return_monitor::wanted(lock(&shared.status).as_ref());
+    let jpeg = lock(&shared.return_monitor).jpeg(wanted);
+    tauri::ipc::Response::new(jpeg.map(|j| j.as_ref().clone()).unwrap_or_default())
+}
+
 /// 画面に出すもの（#11）。中核が決めたものをそのまま渡す。
 #[tauri::command]
 fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
@@ -1263,7 +1282,7 @@ fn watch_sender(shared: Arc<Shared>) {
     }
 }
 
-/// 送っている映像の監視のスレッドを起動する（#14）。用意できなければ記録に残し、起動しない
+/// 送っている映像（#14）と戻りの映像（#15）の監視のスレッドを起動する。用意できなければ記録に残し、起動しない
 /// （画面は、送っていれば「監視が止まっています」と出す）。
 fn start_monitor(shared: &Arc<Shared>) {
     let found = (|| {
@@ -1279,12 +1298,28 @@ fn start_monitor(shared: &Arc<Shared>) {
     };
     let reading = Arc::clone(shared);
     let latest = Arc::clone(&shared.monitor);
+    {
+        let (ffmpeg, sender, dir) = (ffmpeg.clone(), sender.clone(), dir.clone());
+        std::thread::spawn(move || {
+            monitor::run(
+                ffmpeg,
+                sender,
+                dir,
+                move || monitor::port_of(lock(&reading.status).as_ref()),
+                latest,
+            )
+        });
+    }
+    // 戻りの映像の監視（#15）も同じ FFmpeg と置き場を使う
+    let reading = Arc::clone(shared);
+    let latest = Arc::clone(&shared.return_monitor);
     std::thread::spawn(move || {
-        monitor::run(
+        let mut target = return_monitor::TargetOf::default();
+        return_monitor::run(
             ffmpeg,
             sender,
             dir,
-            move || monitor::port_of(lock(&reading.status).as_ref()),
+            move || target.get(lock(&reading.status).as_ref()),
             latest,
         )
     });
@@ -1302,6 +1337,8 @@ fn main() {
             screen,
             monitor_view,
             monitor_image,
+            return_view,
+            return_image,
             start_all,
             start_output,
             stop_output,

@@ -1,7 +1,7 @@
 // 画面の言葉（設計書 9.4）。英語を標準にし、OS の言葉が日本語なら日本語にする。
 // 日本語は見本 L8 の言い回しに合わせる。状態の判断はしない（中核が決めたものを言葉に直すだけ）。
 import { ENCODER_LABEL } from "./backend";
-import type { Check, Compress, Compressing, Detail, InputView, Key, OrderError, Protocol, ReturnView, Slot, Top } from "./backend";
+import type { Check, Compress, Compressing, Detail, Finding, InputView, Key, OrderError, Protocol, ReturnView, Slot, Top } from "./backend";
 import { EDIT_WORDS } from "./editText";
 
 export type Lang = "en" | "ja";
@@ -78,6 +78,12 @@ export type Words = {
   return: string;
   returnNote(r: ReturnView | null): string;
   returnFrame(r: ReturnView | null, onAir: boolean): string;
+  /** 戻りを受け取り始めたところで、まだ画像がないとき（#15）。 */
+  returnStarting: string;
+  /** 戻りを見ているが、新しい画像がないとき（#15）。判定はまだ出ていない。 */
+  returnWaiting: string;
+  /** 戻りの判定（#15、見本 L5 の赤い札）。重い順に並んだものをつなぐ。 */
+  findings(f: Finding[]): string;
   detail(d: Detail, slot: Slot | null, protocol: Protocol | null): string;
   input(i: InputView | null, c: Compress, onAir: boolean): string;
   /** 開始前の点検の1項目（見本 L3 の左下）。確かめられたものは短く、だめなものは編集の画面と同じ文で言う。 */
@@ -183,6 +189,26 @@ const EN: Words = {
       : onAir
         ? "Return is not checked yet"
         : "Return appears after you start",
+  returnStarting: "Starting to receive the return",
+  returnWaiting: "Waiting for the return picture",
+  findings: (f) =>
+    f
+      .map((x) => {
+        switch (x.kind) {
+          case "not_receiving":
+            return `Not receiving for ${x.seconds} s`;
+          case "frozen":
+            return `Frozen for ${x.seconds} s`;
+          case "black":
+            return `Black for ${x.seconds} s`;
+          case "silent":
+            return `Silent for ${x.seconds} s`;
+          case "one_side_silent":
+            return `${x.side === "left" ? "Left" : "Right"} silent for ${x.seconds} s`;
+        }
+      })
+      .map((t, i) => (i === 0 ? t : t[0].toLowerCase() + t.slice(1)))
+      .join(", "),
   detail: (d, slot, protocol) => {
     switch (d.kind) {
       case "about":
@@ -303,6 +329,25 @@ const JA: Words = {
       : onAir
         ? "戻りの映像はまだ確かめていません"
         : "開始すると戻りの映像が出ます",
+  returnStarting: "戻りの映像を受け取り始めています",
+  returnWaiting: "戻りの映像を待っています",
+  findings: (f) =>
+    f
+      .map((x) => {
+        switch (x.kind) {
+          case "not_receiving":
+            return `受け取れない ${x.seconds} 秒`;
+          case "frozen":
+            return `静止 ${x.seconds} 秒`;
+          case "black":
+            return `真っ黒 ${x.seconds} 秒`;
+          case "silent":
+            return `無音 ${x.seconds} 秒`;
+          case "one_side_silent":
+            return `${x.side === "left" ? "左" : "右"}だけ無音 ${x.seconds} 秒`;
+        }
+      })
+      .join("、"),
   detail: (d, slot, protocol) => {
     switch (d.kind) {
       case "about":

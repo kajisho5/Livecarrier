@@ -1,7 +1,7 @@
 // 送出の画面（見本 L1・L2・L3・L8）と、現場ファイルがないときの画面（L9）。1200×760 の図として描き、窓の大きさに合わせて拡大・縮小する。
 // 何を出すかは中核が決める（`Screen`）。ここでは位置と言葉だけを決める。
 import type { ReactNode } from "react";
-import { ENCODER_LABEL, type OutPicture, type Row, type Screen } from "../backend";
+import { ENCODER_LABEL, type OutPicture, type ReturnPicture, type Row, type Screen } from "../backend";
 import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
 import { CheckLine } from "./fields";
@@ -82,6 +82,7 @@ export function Board({
   on,
   recordLabel,
   picture,
+  returnPicture,
 }: {
   s: Screen;
   lang: Lang;
@@ -94,6 +95,8 @@ export function Board({
   recordLabel: string;
   /** 送っている映像の監視（#14）。 */
   picture: OutPicture;
+  /** 戻りの映像の監視（#15）。 */
+  returnPicture: ReturnPicture;
 }) {
   const ys = rowCenters(s.rows.length);
   const onAir = s.top.kind === "on_air";
@@ -125,7 +128,7 @@ export function Board({
       />
       <OutFrame s={s} picture={picture} words={words} noInput={ew.noInputYet} />
       <Caption y={RETURN_Y - 17} left={words.return} right={words.returnNote(s.return_video)} />
-      <Frame y={RETURN_Y} text={words.returnFrame(s.return_video, onAir)} />
+      <ReturnFrame s={s} picture={returnPicture} words={words} />
       {s.checks.length > 0 ? (
         // 点検の行が折り返して増えても、知らせの文はその下に続ける
         <div className="absolute" style={{ left: FRAME_X, top: CHECKS_Y, width: STAGE_W - FRAME_X * 2 }}>
@@ -287,6 +290,37 @@ function OutFrame({ s, picture, words, noInput }: { s: Screen; picture: OutPictu
       )}
       <Meters left={live ? picture.left_db : null} right={live ? picture.right_db : null} label={words.levels(live ? picture.left_db : null, live ? picture.right_db : null)} />
     </>
+  );
+}
+
+/** 戻りの映像（#15、見本 L5）。判定があれば枠を赤くし、左下に赤い札で出す。画像がなければ状態の1文。 */
+function ReturnFrame({ s, picture, words }: { s: Screen; picture: ReturnPicture; words: Words }) {
+  const sending = s.top.kind === "on_air" || s.top.kind === "stopping";
+  const set = s.return_video !== null && s.return_video.kind === "from";
+  if (!sending || !set || picture.state === "off") return <Frame y={RETURN_Y} text={words.returnFrame(s.return_video, s.top.kind === "on_air")} />;
+  if (picture.state === "starting" || picture.state === "stopped")
+    return <Frame y={RETURN_Y} text={picture.state === "starting" ? words.returnStarting : words.outStopped} alert={picture.state === "stopped"} />;
+  const found = picture.findings.length > 0;
+  return (
+    <div
+      className={`absolute overflow-hidden rounded-[2px] border bg-well ${found ? "border-red" : "border-edge"}`}
+      style={{ left: FRAME_X, top: RETURN_Y, width: FRAME_W, height: FRAME_H, borderWidth: found ? 2 : 1 }}
+    >
+      {picture.url !== null ? (
+        <img src={picture.url} alt={words.returnNote(s.return_video)} className="block h-full w-full object-contain" />
+      ) : (
+        !found && <div className="flex h-full items-center justify-center px-6 text-center text-[14px] text-mute">{words.returnWaiting}</div>
+      )}
+      {found && (
+        // 秒数が 0.5 秒ごとに変わるので、読み上げの知らせにはしない（知らせは上の帯の文、#16）
+        <p
+          className="absolute bottom-[10px] left-[10px] m-0 rounded-full bg-red px-[10px] py-[4px] text-[13px] font-semibold leading-[18px] text-on-red"
+          style={{ maxWidth: FRAME_W - 24 }}
+        >
+          {words.findings(picture.findings)}
+        </p>
+      )}
+    </div>
   );
 }
 

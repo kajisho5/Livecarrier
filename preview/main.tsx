@@ -22,6 +22,7 @@ import type {
   Slot,
   Top,
   OutPicture,
+  ReturnPicture,
   VenueFile,
 } from "../src/backend";
 import { EDIT_WORDS } from "../src/editText";
@@ -590,6 +591,30 @@ if (sceneName in RECORD_SCENES) {
       : monitor === "starting" || monitor === "stopped"
         ? { state: monitor, url: null, left_db: null, right_db: null }
         : { state: "live", url: outSample, left_db: -14.2, right_db: -16.8 };
+  // 戻りの映像の監視（#15）。?return=frozen|worst|not_receiving|waiting|starting|stopped で判定や画像のないときを見る
+  const ret = q.get("return");
+  const returnPicture: ReturnPicture =
+    s.top.kind !== "on_air" && s.top.kind !== "stopping"
+      ? { state: "off", url: null, findings: [] }
+      : ret === "starting" || ret === "stopped"
+        ? { state: ret, url: null, findings: [] }
+        : ret === "waiting"
+          ? { state: "watching", url: null, findings: [] }
+          : ret === "not_receiving"
+            ? { state: "watching", url: null, findings: [{ kind: "not_receiving", seconds: 48 }] }
+            : ret === "frozen"
+              ? { state: "watching", url: outSample, findings: [{ kind: "frozen", seconds: 12 }] }
+              : ret === "worst"
+                ? {
+                    state: "watching",
+                    url: outSample,
+                    findings: [
+                      { kind: "frozen", seconds: 3599 },
+                      { kind: "black", seconds: 3599 },
+                      { kind: "one_side_silent", side: "right", seconds: 86399 },
+                    ],
+                  }
+                : { state: "watching", url: outSample, findings: [] };
   const notice = q.get("notice") === "1" ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } }) : null;
   const opening: Opening =
     q.get("opening") === "1"
@@ -618,6 +643,7 @@ if (sceneName in RECORD_SCENES) {
         on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop }}
         recordLabel={RECORD_WORDS[lang].open}
         picture={picture}
+        returnPicture={returnPicture}
       />
     </StrictMode>,
   );

@@ -150,6 +150,32 @@ export function monitorImage(): Promise<ArrayBuffer> {
 /** 画面に描く監視の絵。`url` は画像（出さないときは null）。 */
 export type OutPicture = { state: MonitorState; url: string | null; left_db: number | null; right_db: number | null };
 
+/** 戻りの映像の枠の様子（中核の `detect::State`、#15）。 */
+export type ReturnState = "off" | "starting" | "watching" | "stopped";
+
+/** 戻りの映像の判定の1つ（中核の `detect::Finding`）。`seconds` は続いている秒数。 */
+export type Finding =
+  | { kind: "not_receiving"; seconds: number }
+  | { kind: "frozen"; seconds: number }
+  | { kind: "black"; seconds: number }
+  | { kind: "silent"; seconds: number }
+  | { kind: "one_side_silent"; side: "left" | "right"; seconds: number };
+
+/** 戻りの映像の監視の様子（窓の `return_monitor::View`）。`image` は出している画像の番号。 */
+export type ReturnMonitorView = { state: ReturnState; image: number | null; findings: Finding[] };
+
+export function returnView(): Promise<ReturnMonitorView> {
+  return invoke<ReturnMonitorView>("return_view");
+}
+
+/** 出している戻りの画像（JPEG）。出していなければ空。 */
+export function returnImage(): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("return_image");
+}
+
+/** 画面に描く戻りの絵。`url` は画像（出さないときは null）。 */
+export type ReturnPicture = { state: ReturnState; url: string | null; findings: Finding[] };
+
 /** 操作を受けなかった理由。`refused` の `reason.kind` は中核の `Refusal`。 */
 export type OrderError =
   | { kind: "refused"; reason: { kind: string } }
