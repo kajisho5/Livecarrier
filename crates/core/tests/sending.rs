@@ -300,6 +300,7 @@ fn requests_and_responses_round_trip() {
             awake: Awake::Held,
             compressing: livecarrier_core::fallback::Compressing::AsStarted,
             out: Default::default(),
+            pair: None,
         }),
     };
     assert_eq!(decode::<Response>(&encode(&status)), Some(status));
@@ -388,6 +389,7 @@ fn status(sending: bool, session: Option<&Session>) -> Status {
         awake: Awake::Off,
         compressing: livecarrier_core::fallback::Compressing::AsStarted,
         out: Default::default(),
+        pair: None,
     }
 }
 

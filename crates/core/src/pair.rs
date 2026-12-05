@@ -22,6 +22,8 @@ pub const FORMAT: u64 = 1;
 pub const MAX_LEN: usize = 8 * 1024;
 /// 合言葉の最短の文字数。LAN で知らせを拾われても、印から合言葉を当てにくくするため。
 pub const MIN_PASSPHRASE_CHARS: usize = 12;
+/// 合言葉を鍵の保管場所に置く名前（現場ファイルの名前の下の `key_ref` の代わり。#18）。配信先の `key_ref` には使えない。
+pub const PASSPHRASE_REF: &str = "@pair";
 /// 印（HMAC-SHA256）の16進の文字数。
 const MAC_HEX: usize = 64;
 
@@ -62,6 +64,8 @@ pub struct Notice {
     pub at_ms: u64,
     /// 送出の最中か（人が「開始」してから「停止」するまで）。
     pub sending: bool,
+    /// 送り主（待機のバックアップ）が引き継いで送っているか（#18）。メインはこれを記録に残す。
+    pub took_over: bool,
     pub outputs: Vec<OutNotice>,
 }
 
@@ -86,7 +90,7 @@ impl Notice {
 }
 
 /// 知らせを捨てた理由。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reject {
     /// 大きすぎる、または形が違う（印の前に読めない）。
@@ -185,7 +189,7 @@ impl Clock {
 }
 
 /// 戻りの映像について確かめられたこと（この PC の戻りの監視から）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReturnSeen {
     /// 戻りの URL がない。
@@ -199,7 +203,7 @@ pub enum ReturnSeen {
 }
 
 /// 引き継ぐ理由。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
     /// 知らせが `lost_sec` 届かない。
@@ -209,7 +213,7 @@ pub enum Why {
 }
 
 /// 引き継いだこと（両方の PC の記録に残す）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakeOver {
     pub why: Why,
     /// 引き継いだ時刻（この PC の時計、ミリ秒）。
@@ -219,7 +223,7 @@ pub struct TakeOver {
 }
 
 /// 画面に出す相手の様子。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum View {
     /// 相手の知らせが届いていない（一度も届いていない、または `lost_sec` 届かない）。「待機中」とは出さない。
@@ -259,6 +263,15 @@ pub struct Watch {
     failing_since: Option<u64>,
     held: Option<Why>,
     took_over: Option<TakeOver>,
+    /// 相手が引き継いだと知らせてきたか（メインが記録に残すため）。
+    peer_took_over: bool,
+}
+
+/// 相手のことで、記録に残すこと（#18）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    /// 相手（待機のバックアップ）が引き継いだと初めて知らせてきた。
+    PeerTookOver,
 }
 
 impl Watch {
@@ -276,11 +289,17 @@ impl Watch {
             failing_since: None,
             held: None,
             took_over: None,
+            peer_took_over: false,
         }
     }
 
-    /// 相手から受け取ったバイト列。捨てたときは理由を返す。
-    pub fn heard(&mut self, now_ms: u64, bytes: &[u8], passphrase: &str) -> Result<(), Reject> {
+    /// 相手から受け取ったバイト列。捨てたときは理由を返す。受け取ったときは、記録に残すことがあれば返す。
+    pub fn heard(
+        &mut self,
+        now_ms: u64,
+        bytes: &[u8],
+        passphrase: &str,
+    ) -> Result<Option<Heard>, Reject> {
         let r = self.accept(now_ms, bytes, passphrase);
         if let Err(e) = r {
             self.last_reject = Some(e);
@@ -288,7 +307,12 @@ impl Watch {
         r
     }
 
-    fn accept(&mut self, now_ms: u64, bytes: &[u8], passphrase: &str) -> Result<(), Reject> {
+    fn accept(
+        &mut self,
+        now_ms: u64,
+        bytes: &[u8],
+        passphrase: &str,
+    ) -> Result<Option<Heard>, Reject> {
         let n = open(bytes, passphrase)?;
         let from_peer = match self.role {
             Role::Main => n.from != Role::Main,
@@ -317,8 +341,30 @@ impl Watch {
                 self.failing_since = None;
             }
         }
+        let newly = n.took_over && !self.peer_took_over;
+        self.peer_took_over = n.took_over;
         self.last = Some(n);
-        Ok(())
+        Ok(newly.then_some(Heard::PeerTookOver))
+    }
+
+    /// 引き継いだか（引き継いだ時刻と理由）。
+    pub fn took_over(&self) -> Option<TakeOver> {
+        self.took_over
+    }
+
+    /// 相手が引き継いでいると知らせてきているか。
+    pub fn peer_took_over(&self) -> bool {
+        self.peer_took_over
+    }
+
+    /// 相手（メイン）が送れていると、いま確かめられるか（知らせが届いていて、送れている配信先がある）。
+    /// 人がメインへ戻すときに確かめる（#18）。
+    pub fn peer_gets_through(&self, now_ms: u64) -> bool {
+        !self.silent(now_ms)
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|n| n.sending && n.something_gets_through())
     }
 
     fn silent(&self, now_ms: u64) -> bool {

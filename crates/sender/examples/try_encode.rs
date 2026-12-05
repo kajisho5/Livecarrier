@@ -69,6 +69,7 @@ fn main() {
             alarm_sound: true,
             watch: None,
         },
+        pair: None,
     };
     let tried = run(&PathBuf::from(ffmpeg), &profile, encoder, None);
     for s in &tried.samples {

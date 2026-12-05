@@ -104,7 +104,6 @@ const PROBLEM_EN: Record<string, string> = {
   duplicate: "Written twice.",
   unknown: "Livecarrier does not know this item.",
   secret_not_allowed: "Keys cannot be written in a venue file.",
-  pair_not_yet: "Pairing two PCs is not supported yet.",
   empty: "Cannot be empty.",
   not_positive: "Enter a number above 0.",
   too_large: "Too large.",
@@ -119,6 +118,7 @@ const PROBLEM_EN: Record<string, string> = {
   no_such_output: "No destination has this id.",
   bad_peer: "Write an IP address and port, like 192.168.10.20:47100.",
   not_lan: "Use an address inside this LAN, like 192.168.10.20:47100.",
+  reserved_key_ref: "@pair is kept for the pair passphrase. Use another name.",
 };
 
 const PROBLEM_JA: Record<string, string> = {
@@ -127,7 +127,6 @@ const PROBLEM_JA: Record<string, string> = {
   duplicate: "2回書かれています。",
   unknown: "Livecarrier の知らない項目です。",
   secret_not_allowed: "キーは現場ファイルに書けません。",
-  pair_not_yet: "2台のPCの組み合わせにはまだ対応していません。",
   empty: "空にはできません。",
   not_positive: "1 以上の数にしてください。",
   too_large: "大きすぎます。",
@@ -142,6 +141,7 @@ const PROBLEM_JA: Record<string, string> = {
   no_such_output: "この id の配信先がありません。",
   bad_peer: "192.168.10.20:47100 のように、IP アドレスとポートで書いてください。",
   not_lan: "192.168.10.20:47100 のように、LAN の中のアドレスにしてください。",
+  reserved_key_ref: "@pair は二重化の合言葉に使う名前です。ほかの名前にしてください。",
 };
 
 const KEY_PROBLEM_EN: Record<string, string> = {

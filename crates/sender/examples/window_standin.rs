@@ -8,6 +8,10 @@
 //! 環境変数 `LIVECARRIER_STANDIN_MONITOR` に同梱の FFmpeg を渡すと、窓と同じく送っている映像を監視し（#14）、
 //! 状態の行に `monitor=` を足す（状態、何枚目の画像か、画像のバイト数、左右の音量、起動した回数、監視の FFmpeg の番号）。
 //! `LIVECARRIER_STANDIN_MONITOR_SAVE` にファイルを渡すと、出している画像をそこに書く（自動確認で大きさを見るため）。
+//! 二重化（#18）：`LIVECARRIER_STANDIN_STANDBY=1` なら、始める代わりに待機のバックアップとして待たせる。
+//! `LIVECARRIER_STANDIN_RETURN` に戻りの映像の様子（`not_set` など）を渡すと、窓と同じく 0.5 秒ごとに送出役へ渡す。
+//! 状態の行に `pair=`（相手の様子）、`standby=`、`peer_took_over=` を足す。
+//! 標準入力に `stop`・`start`・`hand_back` と書くと、止める・始め直す・メインへ戻す。
 
 use livecarrier_core::args::VideoEncoder;
 use livecarrier_core::ipc::StateView;
@@ -35,6 +39,11 @@ fn main() {
     });
     let mut supervisor = Supervisor::new(sender).expect("a private folder");
     let mut started = start.is_none();
+    let standby = std::env::var_os("LIVECARRIER_STANDIN_STANDBY").is_some_and(|v| v == "1");
+    let return_seen = std::env::var("LIVECARRIER_STANDIN_RETURN").ok().map(|v| {
+        livecarrier_core::ipc::decode::<livecarrier_core::pair::ReturnSeen>(&format!("\"{v}\""))
+            .expect("a return state like not_set")
+    });
     let (commands, typed) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in std::io::stdin().lines() {
@@ -50,6 +59,13 @@ fn main() {
             let r = match (words.next(), words.next()) {
                 (Some("stop_output"), Some(id)) => supervisor.stop_output(id.to_owned()),
                 (Some("start_output"), Some(id)) => supervisor.start_output(id.to_owned()),
+                (Some("stop"), None) => supervisor.stop(),
+                (Some("hand_back"), None) => supervisor.hand_back(),
+                (Some("start"), None) => {
+                    started = false;
+                    println!("standin: start again");
+                    continue;
+                }
                 _ => {
                     println!("standin: unknown command {line:?}");
                     continue;
@@ -98,18 +114,39 @@ fn main() {
                         .iter()
                         .map(|d| format!("{}={}", d.id, name(d.state)))
                         .collect();
+                    if let Some(seen) = return_seen {
+                        if let Err(e) = supervisor.return_seen(seen) {
+                            println!("standin: return_seen -> {e}");
+                        }
+                    }
                     if !started {
-                        if s.session.is_none() {
+                        if s.session.is_none() && s.pair.is_none() {
                             let (profile, encoder) = start.clone().unwrap();
                             // 「使う」になっている配信先をすべて始める（画面の「すべて始める」と同じ）
                             let outputs = livecarrier_core::profile::read(&profile)
                                 .map(|p| livecarrier_core::plan::enabled_ids(&p))
                                 .unwrap_or_default();
-                            let r = supervisor.start(profile, encoder, fallback, None, outputs);
-                            println!("standin: start -> {r:?}");
+                            let r = if standby {
+                                supervisor.standby(profile, encoder, fallback, None, outputs)
+                            } else {
+                                supervisor.start(profile, encoder, fallback, None, outputs)
+                            };
+                            println!(
+                                "standin: {} -> {r:?}",
+                                if standby { "standby" } else { "start" }
+                            );
                         }
                         started = true;
                     }
+                    let pair = match &s.pair {
+                        Some(p) => format!(
+                            " pair={} standby={} peer_took_over={}",
+                            livecarrier_core::ipc::encode(&p.view).trim_end(),
+                            p.standby.is_some(),
+                            p.peer_took_over
+                        ),
+                        None => " pair=-".to_owned(),
+                    };
                     let rates: Vec<String> = s
                         .destinations
                         .iter()
@@ -123,7 +160,7 @@ fn main() {
                         .map(|d| d.id.as_str())
                         .collect();
                     format!(
-                        "status active={} capture={:?} compressing={} congested={} {} | {}{}",
+                        "status active={} capture={:?} compressing={} congested={}{} {} | {}{}",
                         s.session.is_some(),
                         s.capture,
                         livecarrier_core::ipc::encode(&s.compressing).trim_end(),
@@ -132,6 +169,7 @@ fn main() {
                         } else {
                             congested.join(",")
                         },
+                        pair,
                         states.join(" "),
                         rates.join(" "),
                         monitor

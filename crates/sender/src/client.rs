@@ -351,6 +351,42 @@ impl Supervisor {
         Ok(r)
     }
 
+    /// 利用者が待機のバックアップとして待たせた（#18）。中身は [`Supervisor::start`] と同じ。
+    /// 送出役を立ち上げ直したときに待ち直すこと（#18b）は、まだしない。
+    pub fn standby(
+        &mut self,
+        profile: String,
+        encoder: String,
+        fallback: Option<VideoEncoder>,
+        devices: Option<Picked>,
+        outputs: Vec<String>,
+    ) -> io::Result<Response> {
+        let mut ignored = Vec::new();
+        if !self.ensure(&mut ignored) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "the sender is not running yet",
+            ));
+        }
+        self.ask(Request::Standby {
+            profile,
+            encoder,
+            fallback,
+            devices,
+            outputs,
+        })
+    }
+
+    /// 戻りの映像の監視が確かめたことを送出役へ渡す（#18。0.25 秒ごと）。
+    pub fn return_seen(&self, seen: livecarrier_core::pair::ReturnSeen) -> io::Result<Response> {
+        self.ask(Request::ReturnSeen { seen })
+    }
+
+    /// 引き継いだバックアップを、メインへ戻す（#18。人が長押ししたとき）。
+    pub fn hand_back(&self) -> io::Result<Response> {
+        self.ask(Request::HandBack {})
+    }
+
     /// 利用者が止めた。
     pub fn stop(&mut self) -> io::Result<Response> {
         self.link.user_stopped();

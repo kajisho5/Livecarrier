@@ -93,6 +93,19 @@ pub enum What {
     Congested,
     /// 回線の詰まりが消えた。秒数は詰まっていた長さ。
     Uncongested,
+    /// 待機のバックアップとして待ち始めた（#18）。
+    StandbyStarted { profile_name: String },
+    /// 待機をやめた（人が止めた）。
+    StandbyStopped,
+    /// この PC（待機のバックアップ）が引き継いだ。時刻は引き継いだ時刻。
+    TookOver {
+        why: crate::pair::Why,
+        return_seen: crate::pair::ReturnSeen,
+    },
+    /// 相手（待機のバックアップ）が引き継いだと知らせてきた（メインが書く）。
+    PeerTookOver,
+    /// 人がメインへ戻した（バックアップが書く）。
+    HandedBack,
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +119,10 @@ pub struct Tracker {
     capture: Option<CaptureView>,
     capture_down_since: Option<u64>,
     compressing: Compressing,
+    /// 二重化（#18）：待機していたか、引き継いでいたか、相手が引き継いだと知らせていたか。
+    standing_by: bool,
+    took_over: bool,
+    peer_took_over: bool,
 }
 
 #[derive(Debug)]
@@ -353,6 +370,49 @@ impl Tracker {
                 });
             }
         }
+
+        // 二重化（#18）。引き継ぎは送出を始めた出来事のあと、メインへ戻したことは送出を止めた出来事の前に書く
+        let at = |what| Event {
+            at_ms: now_ms,
+            output: None,
+            what,
+            seconds: None,
+        };
+        let pair = status.pair.as_ref();
+        let standby = pair.and_then(|p| p.standby.as_ref());
+        let took_over = pair.and_then(|p| match p.view {
+            crate::pair::View::TookOver(t) => Some(t),
+            _ => None,
+        });
+        if let Some(t) = took_over {
+            if !self.took_over {
+                out.push(at(What::TookOver {
+                    why: t.why,
+                    return_seen: t.return_seen,
+                }));
+            }
+        } else if self.took_over && standby.is_some() {
+            out.push(at(What::HandedBack));
+        }
+        self.took_over = took_over.is_some();
+        match (self.standing_by, standby) {
+            (false, Some(s)) if took_over.is_none() => {
+                out.push(at(What::StandbyStarted {
+                    profile_name: s.profile_name.clone(),
+                }));
+                self.standing_by = true;
+            }
+            (true, None) => {
+                out.push(at(What::StandbyStopped));
+                self.standing_by = false;
+            }
+            _ => {}
+        }
+        let peer = pair.is_some_and(|p| p.peer_took_over);
+        if peer && !self.peer_took_over {
+            out.push(at(What::PeerTookOver));
+        }
+        self.peer_took_over = peer;
 
         if status.session.is_none() {
             if let Some(mark) = self.session.take() {
@@ -784,7 +844,11 @@ pub fn view(events: &[Event], unreadable: usize, live_now: Option<u64>) -> Recor
                         Tone::Attention
                     }
                 }
-                What::SenderGap | What::EncoderSwitched { .. } | What::Congested => Tone::Attention,
+                What::SenderGap
+                | What::EncoderSwitched { .. }
+                | What::Congested
+                | What::TookOver { .. }
+                | What::PeerTookOver => Tone::Attention,
                 What::FailedAuth
                 | What::FailedStart
                 | What::CaptureFailed
@@ -795,7 +859,10 @@ pub fn view(events: &[Event], unreadable: usize, live_now: Option<u64>) -> Recor
                 | What::Back { .. }
                 | What::Stopped
                 | What::CaptureBack
-                | What::Uncongested => Tone::Done,
+                | What::Uncongested
+                | What::StandbyStarted { .. }
+                | What::StandbyStopped
+                | What::HandedBack => Tone::Done,
             };
             Item {
                 time: jst_hms(e.at_ms),

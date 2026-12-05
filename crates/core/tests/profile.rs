@@ -250,17 +250,27 @@ fn backup_roles_read() {
     ] {
         let mut v = sample_value();
         v["role"] = json!(name);
+        // 待機のバックアップには相手が要る（#18）
+        v["pair"] = json!({ "peer": "192.168.10.20:47100", "port": 47100, "lost_sec": 5, "failing_sec": 10, "without_return": "stay" });
         assert_eq!(profile::read(&v.to_string()).unwrap().role, role);
     }
 }
 
 #[test]
-fn pair_is_not_read_yet() {
-    // 二重化の中身は #17 で決める（#5 で決定）
+fn pair_is_checked_like_any_section() {
+    // 中身の決まりは tests/pair.rs。ここでは、足りない項目を既定値で埋めないことだけ見る
+    let problems = problems_after(|v| v["pair"] = json!({ "peer": "192.168.10.20:47100" }));
+    let paths: Vec<&str> = problems.iter().map(|p| p.path.as_str()).collect();
     assert_eq!(
-        problems_after(|v| v["pair"] = json!({ "peer": "192.168.10.20:47100" })),
-        vec![problem("pair", ProblemKind::PairNotYet)]
+        paths,
+        [
+            "pair.port",
+            "pair.lost_sec",
+            "pair.failing_sec",
+            "pair.without_return"
+        ]
     );
+    assert!(problems.iter().all(|p| p.kind == ProblemKind::Missing));
 }
 
 #[test]
@@ -594,5 +604,14 @@ fn the_output_to_watch() {
                 expected: Expected::StringOrNull
             }
         )]
+    );
+}
+
+#[test]
+fn the_pair_passphrase_name_cannot_be_a_key_ref() {
+    // #18：合言葉は鍵の保管場所に `@pair` の名前で置くので、配信先のキーと取り違えない
+    assert_eq!(
+        problems_after(|v| v["outputs"][0]["key_ref"] = json!("@pair")),
+        vec![problem("outputs[0].key_ref", ProblemKind::ReservedKeyRef)]
     );
 }
