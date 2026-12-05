@@ -109,6 +109,7 @@ impl Sim {
                 .collect(),
             awake: Awake::Held,
             compressing: livecarrier_core::fallback::Compressing::AsStarted,
+            out: Default::default(),
         }
     }
 }

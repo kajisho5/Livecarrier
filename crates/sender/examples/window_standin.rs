@@ -5,6 +5,9 @@
 //! 現場ファイルを渡すと、つないだあとに送出を始める（送出役がもう送っていれば始めない）。
 //! 0.5 秒ごとに状態を1行ずつ標準出力に書く（回線が詰まっている配信先は `congested=` に並べる）。止めるまで動き続ける。
 //! 標準入力に `stop_output <id>`・`start_output <id>` と1行書くと、その配信先だけを止める・始める（#11）。
+//! 環境変数 `LIVECARRIER_STANDIN_MONITOR` に同梱の FFmpeg を渡すと、窓と同じく送っている映像を監視し（#14）、
+//! 状態の行に `monitor=` を足す（状態、何枚目の画像か、画像のバイト数、左右の音量、起動した回数、監視の FFmpeg の番号）。
+//! `LIVECARRIER_STANDIN_MONITOR_SAVE` にファイルを渡すと、出している画像をそこに書く（自動確認で大きさを見るため）。
 
 use livecarrier_core::args::VideoEncoder;
 use livecarrier_core::ipc::StateView;
@@ -26,6 +29,10 @@ fn main() {
     let fallback = args
         .next()
         .map(|f| VideoEncoder::from_id(&f).expect("a known fallback encoder"));
+    let mut watcher = std::env::var_os("LIVECARRIER_STANDIN_MONITOR").map(|ffmpeg| {
+        let dir = livecarrier_sender::paths::runtime_dir().expect("a private folder");
+        livecarrier_sender::monitor::Watcher::new(PathBuf::from(ffmpeg), sender.clone(), &dir)
+    });
     let mut supervisor = Supervisor::new(sender).expect("a private folder");
     let mut started = start.is_none();
     let (commands, typed) = std::sync::mpsc::channel::<String>();
@@ -53,6 +60,39 @@ fn main() {
         for notice in supervisor.poll() {
             let line = match &notice {
                 Notice::Status(s) => {
+                    // 窓と同じく、取り込み・圧縮の処理が動いているときだけ監視の口を読む
+                    let port = s
+                        .out
+                        .monitor_port
+                        .filter(|_| s.capture == livecarrier_core::ipc::CaptureView::Running);
+                    let monitor = match watcher.as_mut() {
+                        Some(w) => {
+                            w.want(port);
+                            w.tick();
+                            let m = w.snapshot();
+                            if let (Some(path), Some((_, bytes))) = (
+                                std::env::var_os("LIVECARRIER_STANDIN_MONITOR_SAVE"),
+                                m.image.as_ref(),
+                            ) {
+                                let _ = std::fs::write(path, bytes.as_slice());
+                            }
+                            let db =
+                                |v: Option<f32>| v.map_or("-".to_owned(), |d| format!("{d:.1}"));
+                            format!(
+                                " monitor={:?} image={} bytes={} l={} r={} starts={} pid={} speed={} dropped={}",
+                                m.shown.state,
+                                m.image.as_ref().map_or(0, |(n, _)| *n),
+                                m.image.as_ref().map_or(0, |(_, b)| b.len()),
+                                db(m.levels[0]),
+                                db(m.levels[1]),
+                                w.starts(),
+                                m.pid.map_or("-".to_owned(), |p| p.to_string()),
+                                s.out.speed_hundredths.map_or("-".to_owned(), |v| v.to_string()),
+                                s.out.dropped_frames.map_or("-".to_owned(), |v| v.to_string()),
+                            )
+                        }
+                        None => String::new(),
+                    };
                     let states: Vec<String> = s
                         .destinations
                         .iter()
@@ -83,7 +123,7 @@ fn main() {
                         .map(|d| d.id.as_str())
                         .collect();
                     format!(
-                        "status active={} capture={:?} compressing={} congested={} {} | {}",
+                        "status active={} capture={:?} compressing={} congested={} {} | {}{}",
                         s.session.is_some(),
                         s.capture,
                         livecarrier_core::ipc::encode(&s.compressing).trim_end(),
@@ -93,7 +133,8 @@ fn main() {
                             congested.join(",")
                         },
                         states.join(" "),
-                        rates.join(" ")
+                        rates.join(" "),
+                        monitor
                     )
                 }
                 Notice::Gap { since, seconds } => format!(

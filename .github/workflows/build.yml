@@ -309,6 +309,17 @@ jobs:
             --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
             --target ${{ matrix.target }} \
             --out build/vertical-e2e
+      - name: Watch what is being sent
+        # #14：窓と同じ部品で監視の口を読み、画像・音量・実測が出ること、監視を強制終了しても送出が止まらないことを確かめる
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          ${{ matrix.py }} scripts/verify/monitor_e2e.py \
+            --sender "target/release/livecarrier-sender$EXT" \
+            --standin "target/release/examples/window_standin$EXT" \
+            --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
+            --target ${{ matrix.target }} \
+            --out build/monitor-e2e
       - name: Keep sending for a short while
         # #38：リリースの前に流す長時間の連続（soak ジョブ）と同じ台本を 2 分だけ動かし、仕組みが動くことを確かめる
         env:
@@ -362,6 +373,7 @@ jobs:
           { echo; echo '### 回線の詰まり（#45）'; cat build/congestion-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
           { echo; echo '### 短い連続（#38）'; cat build/soak-short/soak.md; } >>"$GITHUB_STEP_SUMMARY" || true
           { echo; echo '### 縦型（#40）'; cat build/sender-e2e/rotate.txt; cat build/vertical-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
+          { echo; echo '### 送っている映像の監視（#14）'; cat build/monitor-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -371,6 +383,7 @@ jobs:
             build/fallback-e2e
             build/congestion-e2e
             build/vertical-e2e
+            build/monitor-e2e
             build/soak-short
           if-no-files-found: error
 

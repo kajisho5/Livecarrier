@@ -347,6 +347,7 @@ fn status(session: bool, state: StateView) -> Status {
         }],
         awake: Awake::Off,
         compressing: livecarrier_core::fallback::Compressing::AsStarted,
+        out: Default::default(),
     }
 }
 

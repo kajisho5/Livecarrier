@@ -7,12 +7,13 @@ use crate::child::{self, Proc};
 use crate::hash::check_pinned;
 use crate::keys::KeySource;
 use crate::record::FfmpegLog;
-use livecarrier_core::args::{capture, forward, Os, VideoEncoder};
+use livecarrier_core::args::{capture_with_monitor, forward, Os, VideoEncoder};
 use livecarrier_core::check::Picked;
 use livecarrier_core::congestion::{is_overrun, Congestion};
 use livecarrier_core::fallback::{Verdict, Watch};
 use livecarrier_core::ipc::{
-    Awake, CaptureView, DestinationView, Refusal, Request, Response, Session, Status, PROTOCOL,
+    Awake, CaptureView, DestinationView, OutView, Refusal, Request, Response, Session, Status,
+    PROTOCOL,
 };
 use livecarrier_core::log::ffmpeg_log_line;
 use livecarrier_core::pinned;
@@ -28,6 +29,9 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// 取り込み・圧縮の処理の進み具合がこれより古ければ、実測を「分からない」にする（#14）。FFmpeg は 0.5 秒ごとに書く。
+const CAPTURE_SEEN_FRESH: Duration = Duration::from_secs(3);
+
 /// 送出役のなかの出来事。
 pub enum Event {
     /// 窓からの頼み。答えは `reply` へ送る。
@@ -39,6 +43,8 @@ pub enum Event {
     Progress { unit: usize, gen: u64, block: Block },
     /// 送り出しの処理で、受け渡しを読む UDP の部品があふれて、届いた分を捨てた（#45）。
     Overrun { unit: usize, gen: u64 },
+    /// 取り込み・圧縮の処理の進み具合（#14。送っている映像の実測として出す）。
+    CaptureProgress { gen: u64, block: Block },
     /// 窓がつないだ。
     ClientConnected,
     /// 窓のつながりが切れた。
@@ -82,6 +88,10 @@ struct Running {
     /// 伏せ字に使うキー（このあいだに読んだもの）。
     keys: Vec<StreamKey>,
     capture: Unit<Capture>,
+    /// 送っている映像の監視の口（#14）。取り込み・圧縮の処理が書き、窓の監視の処理が読む。
+    monitor_port: u16,
+    /// 取り込み・圧縮の処理の最後の進み具合と、受け取った時刻（#14）。処理を起動するたびに消す。
+    capture_seen: Option<(Duration, Block)>,
     dests: Vec<DestUnit>,
     /// 利用者が止めた。処理が全部終わったら片付ける。
     stopping: bool,
@@ -178,7 +188,7 @@ impl Engine {
                 Response::Stopping {}
             }
             Request::Status {} => Response::Status {
-                status: self.status(),
+                status: Box::new(self.status()),
             },
             Request::Quit {} => {
                 self.stop();
@@ -230,9 +240,18 @@ impl Engine {
             });
         }
         self.check_ffmpeg()?;
-        let ports = free_ports(outputs.len()).ok_or(Refusal::NoHandoffPort)?;
-        let capture_line = capture(&profile, os, encoder, devices.as_ref(), &ports)
-            .map_err(|_| Refusal::BadCapture)?;
+        // 配信先ごとの受け渡しの口と、最後に監視の口（#14）
+        let mut ports = free_ports(outputs.len() + 1).ok_or(Refusal::NoHandoffPort)?;
+        let monitor_port = ports.pop().ok_or(Refusal::NoHandoffPort)?;
+        let capture_line = capture_with_monitor(
+            &profile,
+            os,
+            encoder,
+            devices.as_ref(),
+            &ports,
+            monitor_port,
+        )
+        .map_err(|_| Refusal::BadCapture)?;
         let mut dests: Vec<DestUnit> = outputs
             .iter()
             .zip(&ports)
@@ -278,6 +297,8 @@ impl Engine {
                 proc: None,
                 gen: 0,
             },
+            monitor_port,
+            capture_seen: None,
             dests,
             stopping: false,
             awake: match crate::awake::hold() {
@@ -474,8 +495,11 @@ impl Engine {
     }
 
     fn spawn_capture(&self, running: &mut Running, now: Duration) {
+        running.capture_seen = None;
         let c = &mut running.capture;
         c.gen += 1;
+        let gen = c.gen;
+        let events = self.events.clone();
         log(format_args!(
             "starting the capture: {}",
             running.capture_line.redacted()
@@ -484,7 +508,9 @@ impl Engine {
             &self.ffmpeg,
             &running.capture_line,
             &self.runtime_dir,
-            |_| {},
+            move |block| {
+                let _ = events.send(Event::CaptureProgress { gen, block });
+            },
             self.stderr_sink("capture", &running.keys),
         ) {
             Ok(p) => c.proc = Some(p),
@@ -499,12 +525,13 @@ impl Engine {
     /// 行を作れなかったときは（起きないはずだが）切り替えずに続ける。
     fn switch_encoder(&self, running: &mut Running, to: VideoEncoder, now: Duration) {
         let ports: Vec<u16> = running.dests.iter().map(|d| d.port).collect();
-        match capture(
+        match capture_with_monitor(
             &running.profile,
             running.os,
             to,
             running.session.devices.as_ref(),
             &ports,
+            running.monitor_port,
         ) {
             Ok(line) => {
                 log(format_args!(
@@ -552,6 +579,14 @@ impl Engine {
         {
             d.unit.state.progress(&block, now);
             d.congestion.progress(&block, now);
+        }
+    }
+
+    /// 取り込み・圧縮の処理の進み具合（#14）。前に起動した処理のものは使わない。
+    pub fn capture_progress(&mut self, gen: u64, block: Block) {
+        let now = self.now();
+        if let Some(r) = self.running.as_mut().filter(|r| r.capture.gen == gen) {
+            r.capture_seen = Some((now, block));
         }
     }
 
@@ -662,6 +697,7 @@ impl Engine {
                 destinations: Vec::new(),
                 awake: Awake::Off,
                 compressing: livecarrier_core::fallback::Compressing::AsStarted,
+                out: Default::default(),
             },
             Some(r) => Status {
                 // 送り直しに使うので、失敗で終わった配信先は「送っていた」に入れない
@@ -714,7 +750,28 @@ impl Engine {
                     Awake::Failed
                 },
                 compressing: r.watch.view(|t| self.wall_ms(t)),
+                out: self.out_view(r, now),
             },
+        }
+    }
+
+    /// 送っている映像の監視の口と、取り込み・圧縮の処理の実測（#14）。
+    /// 実測は、処理が動いていて、最後の進み具合が [`CAPTURE_SEEN_FRESH`] より新しいときだけ出す。
+    fn out_view(&self, r: &Running, now: Duration) -> OutView {
+        let fresh = r
+            .capture_seen
+            .as_ref()
+            .filter(|(at, _)| {
+                r.capture.proc.is_some() && now.saturating_sub(*at) <= CAPTURE_SEEN_FRESH
+            })
+            .map(|(_, b)| b);
+        OutView {
+            monitor_port: (!r.stopping).then_some(r.monitor_port),
+            speed_hundredths: fresh
+                .and_then(|b| b.speed)
+                .filter(|s| s.is_finite() && *s >= 0.0)
+                .map(|s| (s * 100.0).round() as u32),
+            dropped_frames: fresh.and_then(|b| b.drop_frames),
         }
     }
 

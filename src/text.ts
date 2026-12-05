@@ -65,7 +65,16 @@ export type Words = {
   stop(label: string): string;
   out: string;
   outNote: string;
+  /** 送っていないとき、送っている映像の欄に出す文（#14）。 */
   outFrame: string;
+  /** 監視を始めたところで、まだ画像がないとき（#14）。 */
+  outStarting: string;
+  /** 送っているのに監視が動いていない・画像が古いとき（#14、設計書 8.5）。 */
+  outStopped: string;
+  /** 取り込み・圧縮の処理の実測（#14）。速さは 100 倍した値。 */
+  outMeasured(speedHundredths: number, dropped: number): string;
+  /** 音量の目盛りの読み上げ（#14）。 */
+  levels(leftDb: number | null, rightDb: number | null): string;
   return: string;
   returnNote(r: ReturnView | null): string;
   returnFrame(r: ReturnView | null, onAir: boolean): string;
@@ -161,7 +170,11 @@ const EN: Words = {
   stop: (label) => `Hold to stop ${label}`,
   out: "Out",
   outNote: "what you are sending",
-  outFrame: "Picture is not shown here yet",
+  outFrame: "Shown here while sending",
+  outStarting: "Starting the monitor",
+  outStopped: "Monitor is not running",
+  outMeasured: (speed, dropped) => `${(speed / 100).toFixed(2)}× real time, ${kbpsNumber("en", dropped)} frames dropped`,
+  levels: (l, r) => `Levels: left ${l === null ? "unknown" : `${l.toFixed(0)} dB`}, right ${r === null ? "unknown" : `${r.toFixed(0)} dB`}`,
   return: "Return",
   returnNote: (r) => (r === null ? "" : r.kind === "from" ? `from ${r.label}` : "not set"),
   returnFrame: (r, onAir) =>
@@ -277,7 +290,11 @@ const JA: Words = {
   stop: (label) => `${label} を停止（1秒押し続ける）`,
   out: "送出",
   outNote: "いま送っている映像",
-  outFrame: "ここにはまだ映像を出していません",
+  outFrame: "送っているあいだ、ここに出します",
+  outStarting: "監視を始めています",
+  outStopped: "監視が止まっています",
+  outMeasured: (speed, dropped) => `実時間の ${(speed / 100).toFixed(2)} 倍、落としたコマ ${kbpsNumber("ja", dropped)}`,
+  levels: (l, r) => `音量 左 ${l === null ? "分からない" : `${l.toFixed(0)} dB`}、右 ${r === null ? "分からない" : `${r.toFixed(0)} dB`}`,
   return: "戻り",
   returnNote: (r) => (r === null ? "" : r.kind === "from" ? `${r.label} から受け取った映像` : "未設定"),
   returnFrame: (r, onAir) =>
