@@ -595,15 +595,15 @@ if (sceneName in RECORD_SCENES) {
   const ret = q.get("return");
   const returnPicture: ReturnPicture =
     s.top.kind !== "on_air" && s.top.kind !== "stopping"
-      ? { state: "off", url: null, findings: [] }
+      ? { state: "off", url: null, findings: [], alarm: null, sound: false }
       : ret === "starting" || ret === "stopped"
-        ? { state: ret, url: null, findings: [] }
+        ? { state: ret, url: null, findings: [], alarm: null, sound: false }
         : ret === "waiting"
-          ? { state: "watching", url: null, findings: [] }
+          ? { state: "watching", url: null, findings: [], alarm: null, sound: false }
           : ret === "not_receiving"
-            ? { state: "watching", url: null, findings: [{ kind: "not_receiving", seconds: 48 }] }
+            ? { state: "watching", url: null, findings: [{ kind: "not_receiving", seconds: 48 }], alarm: null, sound: false }
             : ret === "frozen"
-              ? { state: "watching", url: outSample, findings: [{ kind: "frozen", seconds: 12 }] }
+              ? { state: "watching", url: outSample, findings: [{ kind: "frozen", seconds: 12 }], alarm: null, sound: false }
               : ret === "worst"
                 ? {
                     state: "watching",
@@ -613,9 +613,30 @@ if (sceneName in RECORD_SCENES) {
                       { kind: "black", seconds: 3599 },
                       { kind: "one_side_silent", side: "right", seconds: 86399 },
                     ],
+                    alarm: null,
+                    sound: false,
                   }
-                : { state: "watching", url: outSample, findings: [] };
-  const notice = q.get("notice") === "1" ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } }) : null;
+                : { state: "watching", url: outSample, findings: [], alarm: null, sound: false };
+  // 上の帯の警報（#16）。?alarm=frozen|ended|worst
+  const alarmQ = q.get("alarm");
+  const since = new Date(2026, 11, 5, 9, 41).getTime();
+  if (alarmQ === "frozen") returnPicture.alarm = { kind: "frozen", label: "Example Live", since_ms: since, seconds: 12, ongoing: true };
+  if (alarmQ === "ended") returnPicture.alarm = { kind: "black", label: "Example Live", since_ms: since, seconds: 37, ongoing: false };
+  if (alarmQ === "worst")
+    returnPicture.alarm = {
+      kind: "one_side_silent",
+      side: "right",
+      label: "Example Live メイン配信 長い名前の配信先 その2",
+      since_ms: since,
+      seconds: 86399,
+      ongoing: true,
+    };
+  const notice =
+    q.get("notice") === "1"
+      ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } })
+      : q.get("sound") === "blocked"
+        ? WORDS[lang].alarmSoundBlocked
+        : null;
   const opening: Opening =
     q.get("opening") === "1"
       ? {
@@ -640,7 +661,7 @@ if (sceneName in RECORD_SCENES) {
         ew={ew}
         notice={notice}
         opening={opening}
-        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop }}
+        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop, acknowledge: noop }}
         recordLabel={RECORD_WORDS[lang].open}
         picture={picture}
         returnPicture={returnPicture}

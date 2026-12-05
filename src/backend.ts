@@ -161,8 +161,17 @@ export type Finding =
   | { kind: "silent"; seconds: number }
   | { kind: "one_side_silent"; side: "left" | "right"; seconds: number };
 
+/** 戻りの映像の警報（中核の `alarm::Raised`、#16）。`since_ms` はこの PC の時計（1970 年からのミリ秒）。 */
+export type Raised = (
+  | { kind: "not_receiving" }
+  | { kind: "frozen" }
+  | { kind: "black" }
+  | { kind: "silent" }
+  | { kind: "one_side_silent"; side: "left" | "right" }
+) & { label: string; since_ms: number; seconds: number; ongoing: boolean };
+
 /** 戻りの映像の監視の様子（窓の `return_monitor::View`）。`image` は出している画像の番号。 */
-export type ReturnMonitorView = { state: ReturnState; image: number | null; findings: Finding[] };
+export type ReturnMonitorView = { state: ReturnState; image: number | null; findings: Finding[]; alarm: Raised | null; sound: boolean };
 
 export function returnView(): Promise<ReturnMonitorView> {
   return invoke<ReturnMonitorView>("return_view");
@@ -173,8 +182,13 @@ export function returnImage(): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("return_image");
 }
 
-/** 画面に描く戻りの絵。`url` は画像（出さないときは null）。 */
-export type ReturnPicture = { state: ReturnState; url: string | null; findings: Finding[] };
+/** 戻りの映像の警報を「確認しました」（#16）。 */
+export function acknowledgeAlarm(): Promise<void> {
+  return invoke<void>("acknowledge_alarm");
+}
+
+/** 画面に描く戻りの絵と警報。`url` は画像（出さないときは null）。 */
+export type ReturnPicture = { state: ReturnState; url: string | null; findings: Finding[]; alarm: Raised | null; sound: boolean };
 
 /** 操作を受けなかった理由。`refused` の `reason.kind` は中核の `Refusal`。 */
 export type OrderError =

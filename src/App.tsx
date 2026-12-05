@@ -7,6 +7,7 @@ import {
   newVenue,
   openVenue,
   RECORD_API,
+  acknowledgeAlarm,
   returnImage,
   returnView,
   screen,
@@ -22,6 +23,7 @@ import {
   type Screen,
   type VenueFile,
 } from "./backend";
+import { useAlarmSound } from "./alarmSound";
 import { EDIT_WORDS } from "./editText";
 import { RECORD_WORDS } from "./recordText";
 import { langOfThisPc, WORDS } from "./text";
@@ -34,7 +36,7 @@ import { Stage } from "./view/Stage";
 const POLL_MS = 500;
 
 const NO_PICTURE: OutPicture = { state: "off", url: null, left_db: null, right_db: null };
-const NO_RETURN: ReturnPicture = { state: "off", url: null, findings: [] };
+const NO_RETURN: ReturnPicture = { state: "off", url: null, findings: [], alarm: null, sound: false };
 
 /** 監視の絵（送っている映像 #14、戻りの映像 #15）。0.5 秒ごとに様子を受け取り、画像の番号が変わったときだけ画像を受け取る。
  * 画像を出さない様子になったら、前の画像はすぐ消す（古い画像を出し続けない。設計書 8.5）。
@@ -104,9 +106,10 @@ function useReturnPicture(): ReturnPicture {
     "return",
     returnView,
     returnImage,
-    (v, url) => ({ state: v.state, url, findings: v.findings }),
+    (v, url) => ({ state: v.state, url, findings: v.findings, alarm: v.alarm, sound: v.sound }),
     NO_RETURN,
-    (p) => (p.state === "off" ? NO_RETURN : { ...NO_RETURN, state: "stopped" }),
+    // 窓から受け取れないときも、上げていた警報は消さない（自動で消さない）
+    (p) => ({ ...NO_RETURN, state: p.state === "off" ? "off" : "stopped", alarm: p.alarm, sound: p.sound }),
   );
 }
 
@@ -126,6 +129,8 @@ export function App() {
   const announced = useRef(false);
   const picture = useOutPicture();
   const returnPicture = useReturnPicture();
+  // 警報のあいだ、現場ファイルで入れていれば警報音を鳴らす（#16）。確認すると止まる
+  const soundBlocked = useAlarmSound(returnPicture.alarm !== null && returnPicture.sound);
 
   useEffect(() => {
     let alive = true;
@@ -194,6 +199,7 @@ export function App() {
     stop: (id) => run(() => stopOutput(id)),
     edit: () => void startEditing(),
     record: () => setRecording(true),
+    acknowledge: () => void acknowledgeAlarm().catch((error: unknown) => console.error("acknowledge:", error)),
     open: () => {
       setOpening(null);
       openVenue().then(
@@ -250,7 +256,7 @@ export function App() {
             }}
           />
         ) : (
-          <Board s={s} lang={lang} words={words} ew={ew} notice={notice} opening={opening} on={on} recordLabel={rw.open} picture={picture} returnPicture={returnPicture} />
+          <Board s={s} lang={lang} words={words} ew={ew} notice={notice ?? (soundBlocked ? words.alarmSoundBlocked : null)} opening={opening} on={on} recordLabel={rw.open} picture={picture} returnPicture={returnPicture} />
         )}
       </Stage>
     </main>

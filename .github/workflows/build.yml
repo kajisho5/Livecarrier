@@ -107,6 +107,10 @@ jobs:
       - name: Lint the app
         shell: bash
         run: cargo clippy -p livecarrier -- -D warnings
+      - name: Test the app
+        # 窓の中の試験（記録の読み取り、Livecanary の結果、戻りの映像の警報と確認 #16）
+        shell: bash
+        run: cargo test -p livecarrier
       - name: Build
         shell: bash
         run: npx tauri build

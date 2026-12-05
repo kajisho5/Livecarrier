@@ -864,6 +864,13 @@ fn return_image(shared: tauri::State<'_, Arc<Shared>>) -> tauri::ipc::Response {
     tauri::ipc::Response::new(jpeg.map(|j| j.as_ref().clone()).unwrap_or_default())
 }
 
+/// 戻りの映像の警報を「確認しました」（#16）。
+#[tauri::command]
+fn acknowledge_alarm(shared: tauri::State<'_, Arc<Shared>>) {
+    lock(&shared.return_monitor).acknowledge();
+    record(&shared.log, "the return alarm was acknowledged");
+}
+
 /// 画面に出すもの（#11）。中核が決めたものをそのまま渡す。
 #[tauri::command]
 fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
@@ -1339,6 +1346,7 @@ fn main() {
             monitor_image,
             return_view,
             return_image,
+            acknowledge_alarm,
             start_all,
             start_output,
             stop_output,
