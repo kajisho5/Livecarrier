@@ -40,6 +40,8 @@ jobs:
           if find . -name '*.js' | grep -q .; then echo "JS が出ている"; find . -name '*.js'; exit 1; fi
           if grep -rEo '(src|srcset)="https?://' --include='*.html' .; then echo "外から読み込んでいる"; exit 1; fi
           if grep -rEo 'url\((["'"'"']?)https?://' --include='*.css' .; then echo "CSS が外から読み込んでいる"; exit 1; fi
+          # 書体などを data: で埋め込むと、_headers の決まり（自分のサイトからだけ読む）に止められる
+          if grep -rEo 'url\((["'"'"']?)data:' --include='*.css' . | head -3 | grep .; then echo "CSS に data: の埋め込みがある"; exit 1; fi
 
   deploy:
     name: Publish the site
