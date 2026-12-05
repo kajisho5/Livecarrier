@@ -20,6 +20,7 @@ pub mod link;
 pub mod log;
 pub mod macho;
 pub mod monitor;
+pub mod pair;
 pub mod pinned;
 pub mod plan;
 pub mod profile;
