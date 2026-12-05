@@ -12,6 +12,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  # #38：リリースを待たずに長時間の連続だけを確かめたいとき、手で動かす
+  workflow_dispatch:
+    inputs:
+      soak_seconds:
+        description: 流し続ける秒数
+        required: true
+        default: "18000"
 
 permissions:
   contents: read
@@ -521,7 +528,8 @@ jobs:
     # 2026-12-05 確認）。組み立てと片付けの時間を残して 5 時間にする。通らなければリリースしない
     name: Keep sending for 5 hours on ${{ matrix.name }}
     needs: [version]
-    if: needs.version.outputs.new == 'true'
+    # version は main への push のときだけ動く。手で動かしたときは飛ばされるので、それでも動くようにする
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.version.outputs.new == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -560,8 +568,9 @@ jobs:
       - name: Keep sending for 5 hours
         env:
           EXT: ${{ matrix.ext }}
+          SECONDS_TO_SEND: ${{ inputs.soak_seconds || '18000' }}
         run: |
-          ${{ matrix.py }} scripts/verify/soak_e2e.py --seconds 18000 \
+          ${{ matrix.py }} scripts/verify/soak_e2e.py --seconds "$SECONDS_TO_SEND" \
             --sender "target/release/livecarrier-sender$EXT" \
             --standin "target/release/examples/window_standin$EXT" \
             --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
