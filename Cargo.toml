@@ -5,7 +5,7 @@ members = ["crates/core", "crates/sender", "src-tauri"]
 default-members = ["crates/core", "crates/sender"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/kajisho5/Livecarrier"

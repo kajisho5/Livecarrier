@@ -1802,7 +1802,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "livecarrier"
-version = "0.0.1"
+version = "0.3.0"
 dependencies = [
  "livecarrier-core",
  "livecarrier-sender",
@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "livecarrier-core"
-version = "0.0.1"
+version = "0.3.0"
 dependencies = [
  "hmac",
  "serde",
@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "livecarrier-sender"
-version = "0.0.1"
+version = "0.3.0"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
