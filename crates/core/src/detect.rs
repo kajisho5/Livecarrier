@@ -15,8 +15,9 @@
 //! 情報の段に書く）、`vf_blackdetect.c`（黒の始まりと終わりをコマの付帯情報 `lavfi.black_start`・`lavfi.black_end` に入れる。
 //! `metadata=mode=print` で `キー=値` の形で書き出す）、`doc/filters.texi`（astats、ametadata、metadata、fps、scale、split）。
 
-use crate::monitor::{level_of, IMAGE_WIDTH, LEVEL_SAMPLES};
-use crate::profile::Monitor;
+use crate::monitor::{level_of, IMAGE_STALE, IMAGE_WIDTH, LEVEL_SAMPLES};
+use crate::plan::enabled_outputs;
+use crate::profile::{Monitor, Profile};
 use crate::redact::CommandLine;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -311,6 +312,78 @@ impl Detector {
     }
 }
 
+/// 戻りを見る配信先：「使う」配信先のうち、戻りの URL がある最初のもの（画面の「戻り」の見出しと同じ）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub url: String,
+    pub label: String,
+    pub settings: Settings,
+}
+
+/// 戻りを見る配信先。どの配信先にも戻りの URL がなければ `None`（画面は「未設定」）。
+pub fn target(p: &Profile) -> Option<Target> {
+    enabled_outputs(p).into_iter().find_map(|o| {
+        o.return_url.as_ref().map(|url| Target {
+            url: url.clone(),
+            label: o.label.clone(),
+            settings: Settings::from(&p.monitor),
+        })
+    })
+}
+
+/// 戻りの映像の枠に出すもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// 見ていない（送っていない、または戻りの URL がない）。
+    Off,
+    /// 受け取りを始めたところで、まだ画像がない（[`START_WAIT`] まで）。
+    Starting,
+    /// 見ている。判定（[`Detector::findings`]）を出す。
+    Watching,
+    /// 監視の処理を起動できない（同梱の FFmpeg の指紋が合わない、起動に失敗している）。何も確かめられない。
+    Stopped,
+}
+
+/// 枠に出すものを決めるのに使うこと。
+#[derive(Debug, Clone, Copy)]
+pub struct Facts {
+    /// 見るべきか（送出の最中で、戻りの URL がある）。
+    pub wanted: bool,
+    /// 監視の処理を起動できているか（指紋が合い、起動に失敗していない）。
+    /// 戻りが届かずに FFmpeg が終わって起動し直しているあいだは、起動できていると数える（判定が「受け取れない」を出す）。
+    pub can_run: bool,
+    /// 最初の画像を待っているところか（[`Detector::starting`]）。
+    pub starting: bool,
+    /// 最後の画像からの長さ。まだなければ `None`。
+    pub image_age: Option<Duration>,
+}
+
+/// 枠に出すもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub state: State,
+    /// 画像を出すか。[`IMAGE_STALE`] より古い画像は出さない。
+    pub image: bool,
+}
+
+/// 枠に出すものを決める。
+pub fn view(f: Facts) -> Shown {
+    let state = if !f.wanted {
+        State::Off
+    } else if !f.can_run {
+        State::Stopped
+    } else if f.starting {
+        State::Starting
+    } else {
+        State::Watching
+    };
+    Shown {
+        state,
+        image: state == State::Watching && f.image_age.is_some_and(|a| a <= IMAGE_STALE),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,6 +608,95 @@ mod tests {
         assert_eq!(
             d.findings(at(40)),
             vec![Finding::NotReceiving { seconds: 20 }]
+        );
+    }
+
+    const PROFILE: &str = r#"{
+      "format": 1,
+      "name": "サンプル会場A",
+      "role": "main",
+      "input": { "kind": "device", "video": "Delta Capture 4K", "audio": "Nimbus Audio 8" },
+      "video": { "width": 1920, "height": 1080, "fps": "60000/1001", "bitrate_kbps": 6000, "keyframe_sec": 2 },
+      "audio": { "bitrate_kbps": 160, "sample_rate": 48000, "channels": 2 },
+      "outputs": [
+        { "id": "a", "slot": "main", "label": "Example Live", "protocol": "srt", "url": "srt://ingest.example.invalid:9000", "key_ref": "a", "enabled": true, "return_url": null },
+        { "id": "b", "slot": "backup", "label": "Example Live B", "protocol": "rtmps", "url": "rtmps://backup.example.invalid/live", "key_ref": "b", "enabled": true, "return_url": null },
+        { "id": "c", "slot": "extra", "label": "Demo Stream", "protocol": "rtmp", "url": "rtmp://demo.example.invalid/live", "key_ref": "c", "enabled": true, "return_url": null }
+      ],
+      "monitor": { "silence_sec": 12, "freeze_sec": 8, "black_sec": 6, "audio_target_lufs": -24, "alarm_sound": true }
+    }"#;
+
+    fn facts(wanted: bool, can_run: bool, starting: bool, image_age: Option<u64>) -> Facts {
+        Facts {
+            wanted,
+            can_run,
+            starting,
+            image_age: image_age.map(at),
+        }
+    }
+
+    #[test]
+    fn the_frame_says_off_stopped_starting_or_watching() {
+        let v = |f| view(f);
+        assert_eq!(
+            v(facts(false, true, false, Some(0))),
+            Shown {
+                state: State::Off,
+                image: false
+            }
+        );
+        assert_eq!(
+            v(facts(true, false, false, Some(0))),
+            Shown {
+                state: State::Stopped,
+                image: false
+            }
+        );
+        assert_eq!(
+            v(facts(true, true, true, None)),
+            Shown {
+                state: State::Starting,
+                image: false
+            }
+        );
+        assert_eq!(
+            v(facts(true, true, false, Some(1))),
+            Shown {
+                state: State::Watching,
+                image: true
+            }
+        );
+        // 古い画像は出さない（判定は出す）
+        assert_eq!(
+            v(facts(true, true, false, Some(4))),
+            Shown {
+                state: State::Watching,
+                image: false
+            }
+        );
+        assert_eq!(
+            v(facts(true, true, false, None)),
+            Shown {
+                state: State::Watching,
+                image: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_target_is_the_first_enabled_output_with_a_return_url() {
+        let mut p = crate::profile::read(PROFILE).expect("the sample profile is valid");
+        assert_eq!(target(&p), None);
+        p.outputs[1].return_url = Some("https://cdn.example.invalid/live/b.m3u8".into());
+        p.outputs[2].return_url = Some("srt://return.example.invalid:9000".into());
+        let t = target(&p).expect("a return url is set");
+        assert_eq!(t.url, "https://cdn.example.invalid/live/b.m3u8");
+        assert_eq!(t.label, p.outputs[1].label);
+        assert_eq!(t.settings, Settings::from(&p.monitor));
+        p.outputs[1].enabled = false;
+        assert_eq!(
+            target(&p).map(|t| t.url),
+            Some("srt://return.example.invalid:9000".into())
         );
     }
 }
