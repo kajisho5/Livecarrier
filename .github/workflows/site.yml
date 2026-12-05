@@ -1,0 +1,55 @@
+# 紹介と配布のページ（site/、docs/design.ja.md の13章）。
+# - check：プルリクエストと main で組み立てを確かめる。鍵は使わない
+# - deploy：main の site/ が変わったときと手で動かしたときに、kajisho5/tower の共通のワークフローで
+#   livecarrier.seventh-well.com へ出す。鍵（CLOUDFLARE_API_TOKEN・CLOUDFLARE_ACCOUNT_ID）は tower が入れる
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/site.yml']
+  pull_request:
+    paths: ['site/**', '.github/workflows/site.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Build the site
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Build
+        working-directory: site
+        run: |
+          npm ci
+          npm run build
+      - name: No scripts and nothing loaded from other sites
+        working-directory: site/dist
+        run: |
+          # ページは JS を出さず、書体も含めて外から読み込まない（13.1）
+          if find . -name '*.js' | grep -q .; then echo "JS が出ている"; find . -name '*.js'; exit 1; fi
+          if grep -rEo '(src|srcset)="https?://' --include='*.html' .; then echo "外から読み込んでいる"; exit 1; fi
+          if grep -rEo 'url\((["'"'"']?)https?://' --include='*.css' .; then echo "CSS が外から読み込んでいる"; exit 1; fi
+
+  deploy:
+    name: Publish the site
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    uses: kajisho5/tower/.github/workflows/deploy-workers.yml@653c7ce52955358c490252e2c66ca0cd38bc96f6 # tower main, 2026-12-05
+    with:
+      working-directory: site
+      build-command: npm run build
+      command: deploy
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

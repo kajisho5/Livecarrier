@@ -1,0 +1,91 @@
+---
+// The one page, in either language (docs/design.ja.md, 13.4: option A, the line).
+import Base from "../layouts/Base.astro";
+import Diagram from "./Diagram.astro";
+import { MANUAL, RELEASES } from "../texts";
+import type { Texts } from "../texts";
+
+interface Props {
+  t: Texts;
+}
+const { t } = Astro.props;
+---
+<Base t={t}>
+  <section class="hero">
+    <div>
+      <h1>{t.hero.title.map((line) => <span>{line}</span>)}</h1>
+      <p class="lead">{t.hero.lead}</p>
+      <p class="status">
+        <svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="11" fill="none" stroke="#A3A7AE" stroke-width="2" stroke-dasharray="4 3" /></svg>
+        <span>{t.hero.status}</span>
+      </p>
+      <div class="btns">
+        <a class="btn main" href={RELEASES}>{t.hero.download}</a>
+        <a class="btn" href={MANUAL[t.lang]}>{t.hero.manual}</a>
+      </div>
+    </div>
+    <Diagram t={t} />
+  </section>
+
+  <div class="rail">
+    <section class="sec" aria-labelledby="does">
+      <h2 id="does">{t.does.title}</h2>
+      <ul class="items">
+        {t.does.items.map((item) => <li><h3>{item.title}</h3><p>{item.text}</p></li>)}
+      </ul>
+    </section>
+
+    <section class="sec" aria-labelledby="screen">
+      <h2 id="screen">{t.screen.title}</h2>
+      <figure>
+        <div class="shot"><img src={t.screen.src} alt={t.screen.alt} width="1200" height="760" loading="lazy" decoding="async" /></div>
+        <figcaption class="caption">{t.screen.caption}</figcaption>
+      </figure>
+    </section>
+
+    <section class="sec" aria-labelledby="never">
+      <h2 id="never">{t.never.title}</h2>
+      <p class="sub">{t.never.lead}</p>
+      <ul class="items">
+        {t.never.items.map((item) => <li><h3>{item.title}</h3><p>{item.text}</p></li>)}
+      </ul>
+    </section>
+
+    <section class="sec" aria-labelledby="stands">
+      <h2 id="stands">{t.stands.title}</h2>
+      <p class="sub">{t.stands.lead}</p>
+      <ul class="table">
+        <li>
+          <svg width="26" height="26" viewBox="0 0 26 26" role="img" aria-label={t.lang === "ja" ? "確かめた" : "Checked"}><circle cx="13" cy="13" r="11" fill="none" stroke="#F3F1EC" stroke-width="2.5" /><path d="M7.5 13.5l3.5 3.5 7.5-7.5" stroke="#F3F1EC" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          <b>{t.stands.done.label}</b>
+          <span>{t.stands.done.text}</span>
+        </li>
+        {t.stands.notYet.map((row) => (
+          <li>
+            <svg width="26" height="26" viewBox="0 0 26 26" role="img" aria-label={t.lang === "ja" ? "まだ" : "Not yet"}><circle cx="13" cy="13" r="11" fill="none" stroke="#A3A7AE" stroke-width="2" stroke-dasharray="4 3" /></svg>
+            <b>{row.label}</b>
+            <span>{row.text} {row.issues?.map((n) => <a href={t.issue(n)}>{t.issueLabel(n)}</a>)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+
+    <section class="sec" aria-labelledby="install">
+      <h2 id="install">{t.install.title}</h2>
+      <ul class="items">
+        {t.install.items.map((item) => <li><h3>{item.title}</h3><p>{item.text}</p></li>)}
+      </ul>
+      <div class="btns">
+        <a class="btn main" href={RELEASES}>{t.install.download}</a>
+        <a class="btn" href={MANUAL[t.lang]}>{t.install.manual}</a>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="licence">
+      <h2 id="licence">{t.licence.title}</h2>
+      <ul class="plain">
+        {t.licence.items.map((line) => <li>{line}</li>)}
+      </ul>
+    </section>
+  </div>
+</Base>

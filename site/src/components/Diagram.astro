@@ -1,0 +1,70 @@
+---
+// The picture of what Livecarrier does: one input branching to its destinations, drawn with the lines and
+// marks of DESIGN.md (solid ink: sending; amber dashes: reconnecting; faint dots: not started).
+// A wide drawing for large screens, and a tall one for phones so that the labels stay readable.
+import type { Texts } from "../texts";
+
+interface Props {
+  t: Texts;
+}
+const { t } = Astro.props;
+const d = t.diagram;
+const INK = "#F3F1EC";
+const MUTE = "#A3A7AE";
+const FAINT = "#4B5059";
+const AMBER = "#FFB020";
+const ON_AMBER = "#1B1300";
+// A tick in a white ring (checked, fine); amber disc with a turning arrow (reconnecting); dashed ring (not yet).
+const ok = (x: number, y: number) => ({ x, y });
+---
+<div class="diagram" role="img" aria-label={d.label}>
+  <svg class="wide" viewBox="0 0 560 360" aria-hidden="true" font-size="15">
+    <path d="M200 180C260 180 250 300 330 300H400" stroke={FAINT} stroke-width="2" fill="none" stroke-dasharray="2 5" />
+    <path d="M200 180C260 180 250 220 330 220H400" stroke={AMBER} stroke-width="3" fill="none" stroke-dasharray="8 6" />
+    <path d="M200 180C260 180 250 140 330 140H400" stroke={INK} stroke-width="3" fill="none" />
+    <path d="M200 180C260 180 250 60 330 60H400" stroke={INK} stroke-width="3" fill="none" />
+    <path d="M69 180H200" stroke={INK} stroke-width="3" />
+    {[ok(56, 180), ok(413, 60), ok(413, 140)].map((p) => (
+      <g transform={`translate(${p.x} ${p.y})`}>
+        <circle r="12" fill="none" stroke={INK} stroke-width="2.5" />
+        <path d="M-5.5 0.5l3.5 3.5 7.5-7.5" stroke={INK} stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    ))}
+    <g transform="translate(413 220)">
+      <circle r="13" fill={AMBER} />
+      <path d="M-5 -1.5a5.5 5.5 0 1 0 2.2 -4.4" stroke={ON_AMBER} stroke-width="2.2" fill="none" stroke-linecap="round" />
+      <path d="M-6.5 -8.5v4.5h4.5" stroke={ON_AMBER} stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+    <circle cx="413" cy="300" r="12" fill="none" stroke={MUTE} stroke-width="2" stroke-dasharray="4 3" />
+    <text x="24" y="222" fill={INK} font-weight="600">{d.input}</text>
+    <text x="24" y="243" fill={MUTE} font-size="13">{d.detail}</text>
+    <text x="436" y="65" fill={INK}>{d.main}</text>
+    <text x="436" y="145" fill={INK}>{d.backup}</text>
+    <text x="436" y="225" fill={AMBER}>{d.retry}</text>
+    <text x="436" y="305" fill={MUTE}>{d.idle}</text>
+  </svg>
+  <svg class="tall" viewBox="0 0 320 316" aria-hidden="true" font-size="15">
+    <path d="M20 41V276Q20 300 44 300H70" stroke={FAINT} stroke-width="2" fill="none" stroke-dasharray="2 5" />
+    <path d="M20 41V216Q20 240 44 240H70" stroke={AMBER} stroke-width="3" fill="none" stroke-dasharray="8 6" />
+    <path d="M20 41V156Q20 180 44 180H70" stroke={INK} stroke-width="3" fill="none" />
+    <path d="M20 41V96Q20 120 44 120H70" stroke={INK} stroke-width="3" fill="none" />
+    {[ok(20, 28), ok(83, 120), ok(83, 180)].map((p) => (
+      <g transform={`translate(${p.x} ${p.y})`}>
+        <circle r="12" fill="none" stroke={INK} stroke-width="2.5" />
+        <path d="M-5.5 0.5l3.5 3.5 7.5-7.5" stroke={INK} stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    ))}
+    <g transform="translate(83 240)">
+      <circle r="13" fill={AMBER} />
+      <path d="M-5 -1.5a5.5 5.5 0 1 0 2.2 -4.4" stroke={ON_AMBER} stroke-width="2.2" fill="none" stroke-linecap="round" />
+      <path d="M-6.5 -8.5v4.5h4.5" stroke={ON_AMBER} stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+    <circle cx="83" cy="300" r="12" fill="none" stroke={MUTE} stroke-width="2" stroke-dasharray="4 3" />
+    <text x="44" y="27" fill={INK} font-weight="600">{d.input}</text>
+    <text x="44" y="47" fill={MUTE} font-size="13">{d.detail}</text>
+    <text x="106" y="125" fill={INK}>{d.main}</text>
+    <text x="106" y="185" fill={INK}>{d.backup}</text>
+    <text x="106" y="245" fill={AMBER}>{d.retry}</text>
+    <text x="106" y="305" fill={MUTE}>{d.idle}</text>
+  </svg>
+</div>

@@ -1,0 +1,12 @@
+---
+import Base from "../layouts/Base.astro";
+import { texts } from "../texts";
+const t = texts.en;
+---
+<Base t={t} title={t.notFound.title} hidden>
+  <div class="notfound">
+    <h1>{t.notFound.title}</h1>
+    <p>{t.notFound.text} <span lang="ja">{texts.ja.notFound.text}</span></p>
+    <div class="btns"><a class="btn main" href="/">{t.notFound.home}</a><a class="btn" href="/ja/" lang="ja">{texts.ja.notFound.home}</a></div>
+  </div>
+</Base>

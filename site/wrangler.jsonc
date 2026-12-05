@@ -1,0 +1,8 @@
+// The page about Livecarrier: only files, no code runs on the server (docs/design.ja.md, 13.3).
+// wrangler is not a dependency here; the publish workflow (kajisho5/tower) brings its own.
+{
+  "name": "livecarrier-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" },
+  "routes": [{ "pattern": "livecarrier.seventh-well.com/*", "zone_name": "seventh-well.com" }]
+}

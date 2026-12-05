@@ -1,0 +1,13 @@
+# Sent with every page: what the pages may load and where they may be shown.
+# Livecarrier sends no usage data, and neither does its page: nothing is loaded from other sites,
+# including the visitor counter Cloudflare can add by itself (static.cloudflareinsights.com).
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+
+# Files whose names change with their content can be kept by browsers for good.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable

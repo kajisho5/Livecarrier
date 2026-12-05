@@ -11,6 +11,8 @@ name: build
 on:
   push:
     branches: [main]
+    # 紹介のページ（site/）だけの変更では動かさない。main で動くとリリースの前の5時間の連続を始め直すため
+    paths-ignore: ['site/**', '.github/workflows/site.yml']
   pull_request:
   # #38：リリースを待たずに長時間の連続だけを確かめたいとき、手で動かす
   workflow_dispatch:
