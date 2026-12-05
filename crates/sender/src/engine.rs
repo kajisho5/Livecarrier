@@ -9,6 +9,7 @@ use crate::keys::KeySource;
 use crate::record::FfmpegLog;
 use livecarrier_core::args::{capture, forward, Os, VideoEncoder};
 use livecarrier_core::check::Picked;
+use livecarrier_core::congestion::{is_overrun, Congestion};
 use livecarrier_core::fallback::{Verdict, Watch};
 use livecarrier_core::ipc::{
     Awake, CaptureView, DestinationView, Refusal, Request, Response, Session, Status, PROTOCOL,
@@ -19,7 +20,7 @@ use livecarrier_core::plan::enabled_outputs;
 use livecarrier_core::profile::{self, Output, Profile};
 use livecarrier_core::progress::{classify_exit, encoder_failed, Block};
 use livecarrier_core::redact::{redact, CommandLine, StreamKey};
-use livecarrier_core::state::{Action, Capture, Destination};
+use livecarrier_core::state::{Action, Capture, Destination, State};
 use livecarrier_core::VERSION;
 use std::net::UdpSocket;
 use std::path::PathBuf;
@@ -36,6 +37,8 @@ pub enum Event {
     },
     /// 送り出しの処理の進み具合。
     Progress { unit: usize, gen: u64, block: Block },
+    /// 送り出しの処理で、受け渡しを読む UDP の部品があふれて、届いた分を捨てた（#45）。
+    Overrun { unit: usize, gen: u64 },
     /// 窓がつないだ。
     ClientConnected,
     /// 窓のつながりが切れた。
@@ -62,6 +65,8 @@ struct DestUnit {
     /// 送り出しの行。配信先を始めるたびに、そのときのキーで作り直す。
     line: Option<CommandLine>,
     unit: Unit<Destination>,
+    /// 回線の詰まり（#45）。送り出しの処理を起動するたびに測り直す。
+    congestion: Congestion,
 }
 
 struct Running {
@@ -242,6 +247,7 @@ impl Engine {
                     proc: None,
                     gen: 0,
                 },
+                congestion: Congestion::new(),
             })
             .collect();
         // 始める配信先の行を、何も起動しないうちに全部作る（キーが1つでも読めなければ始めない）
@@ -411,6 +417,7 @@ impl Engine {
         let events = self.events.clone();
         let d = &mut running.dests[i];
         d.unit.gen += 1;
+        d.congestion.reset();
         let gen = d.unit.gen;
         let Some(line) = d.line.as_ref() else {
             // 行を作ってから始めるので、ここには来ない。来たら起動できなかったことにする
@@ -422,7 +429,14 @@ impl Engine {
             d.id,
             line.redacted()
         ));
-        let on_stderr = self.stderr_sink(&d.id, &running.keys);
+        let sink = self.stderr_sink(&d.id, &running.keys);
+        let overruns = self.events.clone();
+        let on_stderr = move |text: &str| {
+            if is_overrun(text) {
+                let _ = overruns.send(Event::Overrun { unit: i, gen });
+            }
+            sink(text);
+        };
         match child::spawn(
             &self.ffmpeg,
             line,
@@ -537,6 +551,20 @@ impl Engine {
             .filter(|d| d.unit.gen == gen)
         {
             d.unit.state.progress(&block, now);
+            d.congestion.progress(&block, now);
+        }
+    }
+
+    /// 送り出しの処理で、受け渡しを読む UDP の部品があふれた（#45）。
+    pub fn overrun(&mut self, unit: usize, gen: u64) {
+        let now = self.now();
+        if let Some(d) = self
+            .running
+            .as_mut()
+            .and_then(|r| r.dests.get_mut(unit))
+            .filter(|d| d.unit.gen == gen)
+        {
+            d.congestion.overrun(now);
         }
     }
 
@@ -599,6 +627,7 @@ impl Engine {
                 }
             }
             let d = &mut running.dests[i];
+            d.congestion.tick(now);
             match d.unit.state.tick(now) {
                 Some(Action::Spawn) => self.spawn_dest(&mut running, i, now),
                 Some(Action::Kill) => {
@@ -670,6 +699,12 @@ impl Engine {
                                 .filter(|_| d.unit.proc.is_none())
                                 .map(|at| at.saturating_sub(now).as_secs_f64().ceil() as u64),
                             tries: s.tries(),
+                            // 送れているときだけ。切れている・止めたときは、その状態のほうを出す
+                            congested_since_ms: d
+                                .congestion
+                                .since()
+                                .filter(|_| s.state() == State::Sending)
+                                .map(|t| self.wall_ms(t)),
                         }
                     })
                     .collect(),

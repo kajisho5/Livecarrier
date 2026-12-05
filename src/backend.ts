@@ -39,6 +39,7 @@ export type Detail =
   | { kind: "about"; key: Key | null }
   | { kind: "connecting" }
   | { kind: "dropped"; at: string | null; next_try_sec: number | null }
+  | { kind: "congested"; since: string }
   | { kind: "key_rejected" }
   | { kind: "could_not_start" }
   | { kind: "not_started" };
@@ -326,7 +327,9 @@ export type What =
   | { kind: "capture_failed" }
   | { kind: "sender_gap" }
   | { kind: "encoder_switched"; from: EncoderId; to: EncoderId }
-  | { kind: "encoder_failing"; encoder: EncoderId };
+  | { kind: "encoder_failing"; encoder: EncoderId }
+  | { kind: "congested" }
+  | { kind: "uncongested" };
 
 export type Tone = "done" | "attention" | "retrying" | "failed";
 

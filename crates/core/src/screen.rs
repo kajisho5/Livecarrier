@@ -128,6 +128,8 @@ pub enum Detail {
         at: Option<String>,
         next_try_sec: Option<u64>,
     },
+    /// 送れているが、回線が詰まって送りきれていない（#45）。`since` は詰まり始めた日本時間の時と分。
+    Congested { since: String },
     /// 配信先がキーを断った。
     KeyRejected,
     /// 送り出しを始められなかった。
@@ -452,12 +454,21 @@ fn row(d: &DestinationView, output: Option<&Output>, stopping: bool) -> Row {
     let (mark, line, detail, button) = match d.state {
         StateView::Stopped => (Mark::NotYet, Line::Idle, Detail::NotStarted, Button::Start),
         StateView::Connecting => (Mark::NotYet, Line::Idle, Detail::Connecting, Button::Stop),
-        StateView::Sending => (
-            Mark::Ok,
-            Line::Flowing,
-            Detail::About { key: None },
-            Button::Stop,
-        ),
+        // 詰まっていても流れてはいるので、線は流れているまま。印と文で知らせる（#45）
+        StateView::Sending => match d.congested_since_ms {
+            Some(at) => (
+                Mark::Look,
+                Line::Flowing,
+                Detail::Congested { since: jst_hm(at) },
+                Button::Stop,
+            ),
+            None => (
+                Mark::Ok,
+                Line::Flowing,
+                Detail::About { key: None },
+                Button::Stop,
+            ),
+        },
         StateView::Reconnecting => (
             Mark::Retrying,
             Line::Retrying,
@@ -616,6 +627,7 @@ mod tests {
             dropped_at_ms: None,
             next_try_sec: None,
             tries: 0,
+            congested_since_ms: None,
         }
     }
 
@@ -823,6 +835,38 @@ mod tests {
             }
         );
         assert_eq!(s.rows[2].button, None);
+    }
+
+    #[test]
+    fn only_the_congested_destination_is_marked() {
+        let mut b = dest("b", StateView::Sending);
+        // 2026-12-04 09:41（日本時間）
+        b.congested_since_ms = Some(1_796_344_860_000);
+        let st = on_air(vec![dest("a", StateView::Sending), b]);
+        let k = keys(Key::Saved);
+        let s = decide(&Facts {
+            sender: Some(&st),
+            venue: None,
+            keys: &k,
+            encoder: Pick::Checking,
+            devices: Some(&FOUND),
+            ffmpeg: &Fingerprint::Matched,
+            canary: None,
+            trial: &[],
+        });
+        assert_eq!(
+            (s.rows[0].mark, &s.rows[0].detail),
+            (Mark::Ok, &Detail::About { key: None })
+        );
+        assert_eq!(s.rows[1].mark, Mark::Look);
+        assert_eq!(s.rows[1].line, Line::Flowing);
+        assert_eq!(
+            s.rows[1].detail,
+            Detail::Congested {
+                since: "9:41".into()
+            }
+        );
+        assert_eq!(s.trunk, Line::Flowing);
     }
 
     #[test]

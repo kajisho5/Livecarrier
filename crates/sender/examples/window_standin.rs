@@ -3,7 +3,7 @@
 //! 使い方：`window_standin <送出役の実行ファイル> [<現場ファイル> <圧縮の部品> [<予備の方式>]]`
 //! 予備の方式（#44）は、試し圧縮に通ったものとして送出役に渡す。
 //! 現場ファイルを渡すと、つないだあとに送出を始める（送出役がもう送っていれば始めない）。
-//! 0.5 秒ごとに状態を1行ずつ標準出力に書く。止めるまで動き続ける。
+//! 0.5 秒ごとに状態を1行ずつ標準出力に書く（回線が詰まっている配信先は `congested=` に並べる）。止めるまで動き続ける。
 //! 標準入力に `stop_output <id>`・`start_output <id>` と1行書くと、その配信先だけを止める・始める（#11）。
 
 use livecarrier_core::args::VideoEncoder;
@@ -75,11 +75,23 @@ fn main() {
                         .iter()
                         .filter_map(|d| d.kbps.map(|k| format!("{}:{k}kbps", d.id)))
                         .collect();
+                    // 回線が詰まっている配信先（#45）。なければ「-」
+                    let congested: Vec<&str> = s
+                        .destinations
+                        .iter()
+                        .filter(|d| d.congested_since_ms.is_some())
+                        .map(|d| d.id.as_str())
+                        .collect();
                     format!(
-                        "status active={} capture={:?} compressing={} {} | {}",
+                        "status active={} capture={:?} compressing={} congested={} {} | {}",
                         s.session.is_some(),
                         s.capture,
                         livecarrier_core::ipc::encode(&s.compressing).trim_end(),
+                        if congested.is_empty() {
+                            "-".to_owned()
+                        } else {
+                            congested.join(",")
+                        },
                         states.join(" "),
                         rates.join(" ")
                     )

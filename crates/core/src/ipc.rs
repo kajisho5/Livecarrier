@@ -15,7 +15,7 @@ use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -248,6 +248,8 @@ pub struct DestinationView {
     pub next_try_sec: Option<u64>,
     /// 始めてから、または最後に切れてから、FFmpeg を起動した回数（#13）。
     pub tries: u32,
+    /// 回線が詰まり始めた時刻（1970 年からのミリ秒。#45）。送れていて、詰まっているときだけ。
+    pub congested_since_ms: Option<u64>,
 }
 
 /// 設計書 7.3 の状態。

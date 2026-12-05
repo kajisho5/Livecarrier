@@ -89,6 +89,10 @@ const EN: RecordWords = {
         return `Encoding kept failing on ${ENCODER_LABEL[w.from]}. Switched to ${ENCODER_LABEL[w.to]}.`;
       case "encoder_failing":
         return `Encoding keeps failing on ${ENCODER_LABEL[w.encoder]}. No backup encoder to switch to.`;
+      case "congested":
+        return "The line got congested. Not all is getting through.";
+      case "uncongested":
+        return `The line is clear again after ${d}.`;
     }
   },
   unreadable: (n) => (n === 1 ? "1 line of the record could not be read." : `${n} lines of the record could not be read.`),
@@ -154,6 +158,10 @@ const JA: RecordWords = {
         return `${ENCODER_LABEL[w.from]} での圧縮が失敗し続けたので、${ENCODER_LABEL[w.to]} に切り替えました。`;
       case "encoder_failing":
         return `${ENCODER_LABEL[w.encoder]} での圧縮が失敗し続けています。切り替えられる予備の方式がありません。`;
+      case "congested":
+        return "回線が詰まり、送りきれなくなりました。";
+      case "uncongested":
+        return `回線の詰まりが${d}後に消えました。`;
     }
   },
   unreadable: (n) => `記録のうち ${n} 行を読めませんでした。`,

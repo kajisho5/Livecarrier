@@ -8,6 +8,7 @@ pub mod args;
 pub mod canary;
 pub mod check;
 pub mod clock;
+pub mod congestion;
 pub mod devices;
 pub mod edit;
 pub mod fallback;

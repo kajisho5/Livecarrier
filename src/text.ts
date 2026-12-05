@@ -180,6 +180,8 @@ const EN: Words = {
         const when = d.at === null ? "Dropped." : `Dropped at ${d.at}.`;
         return d.next_try_sec === null ? `${when} Trying again.` : `${when} Next try in ${d.next_try_sec} s.`;
       }
+      case "congested":
+        return `Line congested since ${d.since}`;
       case "key_rejected":
         return "The destination refused the key.";
       case "could_not_start":
@@ -291,6 +293,8 @@ const JA: Words = {
         const when = d.at === null ? "切断。" : `${d.at} に切断。`;
         return d.next_try_sec === null ? `${when}もう一度試しています。` : `${when}次は ${d.next_try_sec} 秒後に試します。`;
       }
+      case "congested":
+        return `${d.since} から回線が詰まっています`;
       case "key_rejected":
         return "配信先がキーを断りました。";
       case "could_not_start":
