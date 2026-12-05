@@ -11,7 +11,7 @@
 
 use crate::check::Picked;
 use crate::devices::DeviceId;
-use crate::profile::{Input, Output, Profile, Protocol};
+use crate::profile::{Input, Output, Profile, Protocol, Rotate};
 use crate::redact::{percent_encode, CommandLine, StreamKey};
 use serde::{Deserialize, Serialize};
 
@@ -269,6 +269,15 @@ pub fn trial(
 }
 
 /// 頭、入力、圧縮の設定まで（取り込み・圧縮の行と試し圧縮の行で同じもの）。
+/// 入力の向きに合わせて渡す映像のフィルター。回さないときは `None`。
+fn rotate_filter(rotate: Rotate) -> Option<&'static str> {
+    match rotate {
+        Rotate::None => None,
+        Rotate::Clockwise => Some("transpose=clock"),
+        Rotate::Counterclockwise => Some("transpose=cclock"),
+    }
+}
+
 fn input_and_encode(
     profile: &Profile,
     os: Os,
@@ -329,6 +338,11 @@ fn input_and_encode(
             args.push(input);
             args.extend(["-map", "0:v", "-map", "0:a"].map(s));
         }
+    }
+    // 縦型（#40）：圧縮の前に 90° 回す。transpose の clock は時計回り、cclock は反時計回り
+    // （FFmpeg 8.1.4 の doc/filters.texi の transpose）。送る大きさは入力の縦横を入れ替えたものになる
+    if let Some(dir) = rotate_filter(v.rotate) {
+        args.extend([s("-vf"), s(dir)]);
     }
     args.extend([s("-c:v"), s(encoder.ffmpeg_name())]);
     args.extend(encoder.options().iter().map(|o| s(o)));
@@ -433,6 +447,7 @@ mod tests {
                 fps: Fps { num, den },
                 bitrate_kbps: 3000,
                 keyframe_sec: sec,
+                rotate: crate::profile::Rotate::None,
             },
             audio: Audio {
                 bitrate_kbps: 128,

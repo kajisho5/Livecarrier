@@ -97,7 +97,12 @@ export type InputView = {
   height: number;
   fps: string;
   bitrate_kbps: number;
+  /** 入力の向き（#40）。width・height は回す前の入力の大きさ。 */
+  rotate: Rotate;
 };
+
+/** 入力の向き（#40、中核の `profile::Rotate`）。 */
+export type Rotate = "none" | "clockwise" | "counterclockwise";
 
 export type ReturnView = { kind: "not_set" } | { kind: "from"; label: string };
 
@@ -152,7 +157,7 @@ export type VenueFile = {
   name: string;
   role: string;
   input: { kind: "device"; video: string; audio: string } | { kind: "test" };
-  video: { width: number; height: number; fps: string; bitrate_kbps: number | string; keyframe_sec: number | string };
+  video: { width: number; height: number; fps: string; bitrate_kbps: number | string; keyframe_sec: number | string; rotate?: Rotate };
   audio: { bitrate_kbps: number | string; sample_rate: number | string; channels: number | string };
   outputs: VenueOutput[];
   monitor: Record<string, unknown>;

@@ -115,7 +115,7 @@ function reach(rows: Row[], trunk: Line): Row[] {
     .reverse();
 }
 
-const INPUT: InputView = { video_device: "Delta Capture 4K", audio_device: "Nimbus Audio 8", width: 1920, height: 1080, fps: "59.94", bitrate_kbps: 6000 };
+const INPUT: InputView = { video_device: "Delta Capture 4K", audio_device: "Nimbus Audio 8", width: 1920, height: 1080, fps: "59.94", bitrate_kbps: 6000, rotate: "none" };
 const NVENC: Compress = { kind: "chosen", label: "NVENC" };
 
 const OK_CHECKS: Check[] = [
@@ -271,6 +271,12 @@ const SCENES: Record<string, () => Screen> = {
   fallback_too_slow: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept, FALLBACK.slow, CANARY.clear] }),
   fallback_unknown: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept, FALLBACK.unknown] }),
   congested: () => screen(ON_AIR, FOUR(["ok", "ok", "congested", "ok"])),
+  vertical: () => screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { input: { ...INPUT, rotate: "clockwise" } }),
+  vertical_test: () =>
+    screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), {
+      input: { ...INPUT, video_device: null, audio_device: null, rotate: "counterclockwise" },
+      checks: [...OK_CHECKS, { mark: "ok", say: { kind: "trial_kept", quality: "1080 × 1920 59.94", hundredths: 100 } }],
+    }),
   congested_six: () => screen(ON_AIR, SIX("ok").map((r, i) => (i === 4 ? row(r.id, r.label, r.slot ?? "extra", r.protocol ?? "rtmp", "congested") : r))),
   fallback_switched: () =>
     screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { compressing: { kind: "switched", from: "h264_nvenc", to: "h264_mf", at_ms: SWITCHED_AT } }),
@@ -365,6 +371,10 @@ type EditScene = { v: VenueFile; input: InputEdit; first: Pane; problems?: Probl
 
 const EDIT_SCENES: Record<string, () => EditScene> = {
   L10: () => ({ v: venueFile("Sample Venue A"), input: FOUND, first: { kind: "input" } }),
+  L10_vertical: () => {
+    const v = venueFile("Sample Venue A");
+    return { v: { ...v, video: { ...v.video, rotate: "clockwise" } }, input: FOUND, first: { kind: "input" } };
+  },
   L10_missing: () => ({
     v: venueFile("Sample Venue A"),
     input: {

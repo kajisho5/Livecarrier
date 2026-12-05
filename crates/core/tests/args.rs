@@ -533,3 +533,66 @@ fn trial_line_is_the_capture_line_sent_nowhere() {
         Err(ArgsProblem::DeviceNotPicked)
     );
 }
+
+#[test]
+fn the_three_orientations_build_their_lines() {
+    // #40：回すときだけ、圧縮の前に transpose を入れる。入力の大きさはそのまま機器に頼む
+    use livecarrier_core::profile::Rotate;
+    let cases = [
+        (Rotate::None, None, (1920, 1080)),
+        (Rotate::Clockwise, Some("transpose=clock"), (1080, 1920)),
+        (
+            Rotate::Counterclockwise,
+            Some("transpose=cclock"),
+            (1080, 1920),
+        ),
+    ];
+    for (rotate, filter, sent) in cases {
+        let mut p = design_sample();
+        p.video.rotate = rotate;
+        assert_eq!(p.video.sent_size(), sent);
+        let line = args::capture(
+            &p,
+            Os::Windows,
+            VideoEncoder::Nvenc,
+            Some(&windows_picked()),
+            &[40100],
+        )
+        .unwrap();
+        let a = strs(line.args_for_spawn());
+        let at = a.iter().position(|x| *x == "-video_size").unwrap();
+        assert_eq!(a[at + 1], "1920x1080");
+        let c = a.iter().position(|x| *x == "-c:v").unwrap();
+        match filter {
+            None => assert!(!a.contains(&"-vf")),
+            Some(f) => {
+                assert_eq!(a[c - 2..c], ["-vf", f]);
+                assert_eq!(a.iter().filter(|x| **x == "-vf").count(), 1);
+            }
+        }
+        // 試し圧縮も同じく回す（縦長を実時間で圧縮できるかを確かめるため）
+        let t = args::trial(
+            &p,
+            Os::Windows,
+            VideoEncoder::Nvenc,
+            Some(&windows_picked()),
+        )
+        .unwrap();
+        assert_eq!(strs(t.args_for_spawn()).contains(&"-vf"), filter.is_some());
+    }
+}
+
+#[test]
+fn the_orientation_is_read_written_and_defaults_to_none() {
+    use livecarrier_core::profile::Rotate;
+    let p = design_sample();
+    assert_eq!(p.video.rotate, Rotate::None);
+    for rotate in [Rotate::Clockwise, Rotate::Counterclockwise, Rotate::None] {
+        let mut q = p.clone();
+        q.video.rotate = rotate;
+        let text = profile::write(&q);
+        assert_eq!(profile::read(&text).unwrap().video.rotate, rotate);
+    }
+    let bad = profile::write(&p).replace("\"rotate\": \"none\"", "\"rotate\": \"upside_down\"");
+    assert!(profile::read(&bad).is_err());
+}

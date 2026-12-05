@@ -7,7 +7,7 @@
 use crate::check::{find_audio, find_video};
 use crate::devices::{Devices, Listed};
 use crate::ipc::Refusal;
-use crate::profile::{Audio, Fps, Input, Monitor, Profile, Role, Video};
+use crate::profile::{Audio, Fps, Input, Monitor, Profile, Role, Rotate, Video};
 use crate::screen::{fps_text, Compress, Pick};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -28,6 +28,7 @@ pub fn starter(name: &str) -> Profile {
             },
             bitrate_kbps: 6000,
             keyframe_sec: 2,
+            rotate: Rotate::None,
         },
         audio: Audio {
             bitrate_kbps: 160,

@@ -236,13 +236,17 @@ jobs:
         run: |
           mkdir -p build/sender-e2e
           for encoder in $ENCODERS; do
-            for q in "1280x720 30 3000" "1920x1080 30 6000" "1920x1080 60000/1001 6000" "1920x1080 60000/1001 9000"; do
+            # 最後の1つは縦長（#40）：横に倒したカメラの 1920×1080 を時計回りに回して 1080×1920 で圧縮する
+            for q in "1280x720 30 3000" "1920x1080 30 6000" "1920x1080 60000/1001 6000" "1920x1080 60000/1001 9000" "1920x1080 60000/1001 6000 clockwise"; do
               set -- $q
-              echo "### $encoder $1 $2 ${3}k" | tee -a build/sender-e2e/trial.txt
-              "target/release/examples/try_encode$EXT" "target/release/ffmpeg$EXT" "$encoder" "$1" "$2" "$3" | tee -a build/sender-e2e/trial.txt
+              echo "### $encoder $1 $2 ${3}k ${4:-none}" | tee -a build/sender-e2e/trial.txt
+              "target/release/examples/try_encode$EXT" "target/release/ffmpeg$EXT" "$encoder" "$1" "$2" "$3" "${4:-none}" | tee -a build/sender-e2e/trial.txt
             done
           done
           { echo '## Trial encode'; echo '```'; grep '^trial: ' build/sender-e2e/trial.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: Turn the input to vertical
+        # #40：中核が組み立てる transpose=clock／cclock で、同梱の FFmpeg が決めた向きに回すか（設計書 7.8）
+        run: ${{ matrix.py }} scripts/verify/rotate_check.py "target/release/ffmpeg${{ matrix.ext }}" | tee build/sender-e2e/rotate.txt
       - name: A changed FFmpeg is refused
         env:
           EXT: ${{ matrix.ext }}
@@ -286,6 +290,17 @@ jobs:
             --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
             --target ${{ matrix.target }} \
             --out build/fallback-e2e
+      - name: Send the input turned to vertical
+        # #40：現場ファイルで向きを変え、回した映像を圧縮して受け口に届くこと（大きさが入れ替わること）を確かめる
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          ${{ matrix.py }} scripts/verify/vertical_e2e.py \
+            --sender "target/release/livecarrier-sender$EXT" \
+            --standin "target/release/examples/window_standin$EXT" \
+            --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
+            --target ${{ matrix.target }} \
+            --out build/vertical-e2e
       - name: Only the congested destination is shown as congested
         # #45：配信先を2つにし、片方だけ回線を細くする（台本の中の中継で 1 Mbps に絞る）。
         # 細くした配信先だけが「詰まっている」になり、もう片方は送り続け、戻すと消えることを確かめる
@@ -326,6 +341,7 @@ jobs:
           cat build/sender-e2e/summary.md >>"$GITHUB_STEP_SUMMARY" || true
           { echo; echo '### 予備の方式への切り替え（#44）'; cat build/fallback-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
           { echo; echo '### 回線の詰まり（#45）'; cat build/congestion-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
+          { echo; echo '### 縦型（#40）'; cat build/sender-e2e/rotate.txt; cat build/vertical-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -334,6 +350,7 @@ jobs:
             build/sender-e2e
             build/fallback-e2e
             build/congestion-e2e
+            build/vertical-e2e
           if-no-files-found: error
 
   mac-signed:

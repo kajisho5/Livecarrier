@@ -74,6 +74,54 @@ pub struct Video {
     pub bitrate_kbps: u32,
     /// キーフレームの間隔（整数の秒）。
     pub keyframe_sec: u32,
+    /// 入力の向き（#40）。回すと、`width`×`height` の入力を縦横を入れ替えて送る。ファイルに無ければ回さない。
+    pub rotate: Rotate,
+}
+
+impl Video {
+    /// 送る映像の幅と高さ。回すときは入力の幅と高さを入れ替える（1920×1080 → 1080×1920）。
+    pub fn sent_size(&self) -> (u32, u32) {
+        match self.rotate {
+            Rotate::None => (self.width, self.height),
+            Rotate::Clockwise | Rotate::Counterclockwise => (self.height, self.width),
+        }
+    }
+}
+
+/// 入力の向き（#40、設計書 7.8）。カメラを横に倒して撮った映像を、圧縮の前に 90° 回して縦長にする。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rotate {
+    /// 回さない。
+    #[default]
+    None,
+    /// 時計回りに 90°。
+    Clockwise,
+    /// 反時計回りに 90°。
+    Counterclockwise,
+}
+
+impl Rotate {
+    const NAMES: &'static [&'static str] = &["none", "clockwise", "counterclockwise"];
+
+    /// 現場ファイルに書く名前から読む。
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "none" => Some(Self::None),
+            "clockwise" => Some(Self::Clockwise),
+            "counterclockwise" => Some(Self::Counterclockwise),
+            _ => None,
+        }
+    }
+
+    /// 現場ファイルに書く名前。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Clockwise => "clockwise",
+            Self::Counterclockwise => "counterclockwise",
+        }
+    }
 }
 
 /// コマの速さ。分数のまま持つ（`60000/1001` を 59.94 に丸めない）。
@@ -690,7 +738,14 @@ impl Reader {
         let f = self.fields(
             path,
             json,
-            &["width", "height", "fps", "bitrate_kbps", "keyframe_sec"],
+            &[
+                "width",
+                "height",
+                "fps",
+                "bitrate_kbps",
+                "keyframe_sec",
+                "rotate",
+            ],
         )?;
         let width = self.positive(&f, "width");
         let height = self.positive(&f, "height");
@@ -709,12 +764,18 @@ impl Reader {
         });
         let bitrate_kbps = self.positive(&f, "bitrate_kbps");
         let keyframe_sec = self.positive(&f, "keyframe_sec");
+        // 向き（#40）は後から足した項目なので、無ければ回さない
+        let rotate = match f.get("rotate") {
+            Some(_) => self.one_of(&f, "rotate", Rotate::NAMES, Rotate::parse),
+            None => Some(Rotate::None),
+        };
         Some(Video {
             width: width?,
             height: height?,
             fps: fps?,
             bitrate_kbps: bitrate_kbps?,
             keyframe_sec: keyframe_sec?,
+            rotate: rotate?,
         })
     }
 

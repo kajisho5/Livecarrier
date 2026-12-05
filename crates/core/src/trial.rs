@@ -115,9 +115,15 @@ pub enum State {
     Done(Outcome),
 }
 
-/// 画面に出す画質の名前（「1080p 59.94」）。
+/// 画面に出す画質の名前（「1080p 59.94」）。縦長に回すときは送る大きさで書く（「1080 × 1920 59.94」）。
 pub fn quality(v: &Video) -> String {
-    format!("{}p {}", v.height, fps_text(v.fps.num, v.fps.den))
+    let fps = fps_text(v.fps.num, v.fps.den);
+    if v.rotate == crate::profile::Rotate::None {
+        format!("{}p {fps}", v.height)
+    } else {
+        let (w, h) = v.sent_size();
+        format!("{w} × {h} {fps}")
+    }
 }
 
 /// 点検の並びに出す1行。
@@ -244,6 +250,7 @@ mod tests {
                 },
                 bitrate_kbps: 6000,
                 keyframe_sec: 2,
+                rotate: crate::profile::Rotate::None,
             },
         );
         assert_eq!(c.mark, CheckMark::Look);
@@ -324,6 +331,26 @@ mod tests {
     }
 
     #[test]
+    fn a_vertical_quality_is_named_by_the_sent_size() {
+        let mut v = crate::profile::Video {
+            width: 1920,
+            height: 1080,
+            fps: crate::profile::Fps {
+                num: 60000,
+                den: 1001,
+            },
+            bitrate_kbps: 6000,
+            keyframe_sec: 2,
+            rotate: crate::profile::Rotate::None,
+        };
+        assert_eq!(quality(&v), "1080p 59.94");
+        v.rotate = crate::profile::Rotate::Clockwise;
+        assert_eq!(quality(&v), "1080 × 1920 59.94");
+        v.rotate = crate::profile::Rotate::Counterclockwise;
+        assert_eq!(quality(&v), "1080 × 1920 59.94");
+    }
+
+    #[test]
     fn a_usable_fallback_is_not_shown() {
         let v = crate::profile::Video {
             width: 1920,
@@ -334,6 +361,7 @@ mod tests {
             },
             bitrate_kbps: 6000,
             keyframe_sec: 2,
+            rotate: crate::profile::Rotate::None,
         };
         let mf = VideoEncoder::MediaFoundation;
         assert_eq!(
