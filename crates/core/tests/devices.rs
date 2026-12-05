@@ -343,6 +343,7 @@ fn status(session: bool, state: StateView) -> Status {
             dropped_at_ms: None,
             next_try_sec: None,
             tries: 0,
+            congested_since_ms: None,
         }],
         awake: Awake::Off,
         compressing: livecarrier_core::fallback::Compressing::AsStarted,

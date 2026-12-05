@@ -8,8 +8,8 @@
 //!
 //! 配信キーは出来事に入らない（出来事が持つのは配信先の `id` と名前だけ）。FFmpeg の出力は必ず [`crate::redact`] を通す。
 
-use crate::clock::{jst, jst_csv, jst_date, jst_hm, jst_hms};
 use crate::args::VideoEncoder;
+use crate::clock::{jst, jst_csv, jst_date, jst_hm, jst_hms};
 use crate::fallback::Compressing;
 use crate::ipc::{CaptureView, StateView, Status};
 use crate::redact::{redact, StreamKey};
@@ -89,6 +89,10 @@ pub enum What {
     },
     /// 映像の圧縮の部品が失敗し続けているが、試し圧縮に通った予備の方式がないので切り替えなかった（#44）。
     EncoderFailing { encoder: VideoEncoder },
+    /// 配信先への回線が詰まって、送りきれなくなった（#45）。時刻は詰まり始めた時刻。
+    Congested,
+    /// 回線の詰まりが消えた。秒数は詰まっていた長さ。
+    Uncongested,
 }
 
 // ---------------------------------------------------------------------------
@@ -118,6 +122,8 @@ struct DestMark {
     down_since: Option<u64>,
     sent: bool,
     not_connected: bool,
+    /// 詰まり始めた時刻（#45）。
+    congested_since: Option<u64>,
 }
 
 impl DestMark {
@@ -177,6 +183,7 @@ impl Tracker {
                         down_since: None,
                         sent: false,
                         not_connected: false,
+                        congested_since: None,
                     });
                     self.dests.len() - 1
                 }
@@ -195,6 +202,25 @@ impl Tracker {
             };
             let before = m.state;
             let after = d.state;
+            // 詰まり（#45）。送れているあいだだけ数える。切れた・止めたときは、そちらの出来事を書く
+            let congested = d.congested_since_ms.filter(|_| after == StateView::Sending);
+            match (m.congested_since, congested) {
+                (None, Some(at)) => {
+                    out.push(event(What::Congested, at, None));
+                    m.congested_since = Some(at);
+                }
+                (Some(since), None) => {
+                    if after == StateView::Sending {
+                        out.push(event(
+                            What::Uncongested,
+                            now_ms,
+                            Some(now_ms.saturating_sub(since) / 1000),
+                        ));
+                    }
+                    m.congested_since = None;
+                }
+                _ => {}
+            }
             if before == after {
                 continue;
             }
@@ -313,7 +339,9 @@ impl Tracker {
         if before != status.compressing {
             let what = match status.compressing {
                 Compressing::Switched { from, to, .. } => Some(What::EncoderSwitched { from, to }),
-                Compressing::FailingNoFallback { encoder } => Some(What::EncoderFailing { encoder }),
+                Compressing::FailingNoFallback { encoder } => {
+                    Some(What::EncoderFailing { encoder })
+                }
                 Compressing::AsStarted => None,
             };
             if let Some(what) = what {
@@ -756,7 +784,7 @@ pub fn view(events: &[Event], unreadable: usize, live_now: Option<u64>) -> Recor
                         Tone::Attention
                     }
                 }
-                What::SenderGap | What::EncoderSwitched { .. } => Tone::Attention,
+                What::SenderGap | What::EncoderSwitched { .. } | What::Congested => Tone::Attention,
                 What::FailedAuth
                 | What::FailedStart
                 | What::CaptureFailed
@@ -766,7 +794,8 @@ pub fn view(events: &[Event], unreadable: usize, live_now: Option<u64>) -> Recor
                 | What::Started
                 | What::Back { .. }
                 | What::Stopped
-                | What::CaptureBack => Tone::Done,
+                | What::CaptureBack
+                | What::Uncongested => Tone::Done,
             };
             Item {
                 time: jst_hms(e.at_ms),

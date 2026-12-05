@@ -283,6 +283,7 @@ fn requests_and_responses_round_trip() {
                     dropped_at_ms: None,
                     next_try_sec: None,
                     tries: 0,
+                    congested_since_ms: None,
                 },
                 DestinationView {
                     id: "backup".into(),
@@ -293,6 +294,7 @@ fn requests_and_responses_round_trip() {
                     dropped_at_ms: Some(1_796_400_060_000),
                     next_try_sec: Some(4),
                     tries: 0,
+                    congested_since_ms: None,
                 },
             ],
             awake: Awake::Held,
@@ -380,6 +382,7 @@ fn status(sending: bool, session: Option<&Session>) -> Status {
             dropped_at_ms: None,
             next_try_sec: None,
             tries: 0,
+            congested_since_ms: None,
         }],
         awake: Awake::Off,
         compressing: livecarrier_core::fallback::Compressing::AsStarted,

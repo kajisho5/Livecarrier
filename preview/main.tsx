@@ -31,7 +31,7 @@ import { Editor, type Pane } from "../src/view/Editor";
 import { Record } from "../src/view/Record";
 import "../src/index.css";
 
-type Kind = "ok" | "retrying" | "idle" | "ready" | "missing" | "unknown_key" | "connecting" | "key_rejected" | "could_not_start";
+type Kind = "ok" | "congested" | "retrying" | "idle" | "ready" | "missing" | "unknown_key" | "connecting" | "key_rejected" | "could_not_start";
 
 const flat = (v: number) => Array.from({ length: 60 }, (_, i) => Math.max(1, v + Math.round(Math.sin(i * 1.7) * 14)));
 
@@ -65,6 +65,11 @@ function row(id: string, label: string, slot: Slot, protocol: Protocol, kind: Ki
     case "ok": {
       const h = flat(kbps);
       return { ...base, mark: "ok", line: "flowing", detail: { kind: "about", key: null }, kbps, history: h, trail: trail(h, null), button: "stop" };
+    }
+    case "congested": {
+      // 回線が詰まり、送れる量が落ちている（#45）。送れてはいるので線は流れたまま
+      const h = [...flat(kbps).slice(0, 44), ...flat(Math.round(kbps * 0.45)).slice(0, 16)];
+      return { ...base, mark: "look", line: "flowing", detail: { kind: "congested", since: "9:41" }, kbps: h[h.length - 1], history: h, trail: trail(h, null), button: "stop" };
     }
     case "retrying": {
       const h = [...flat(kbps).slice(0, 40), 0, 0, ...flat(kbps).slice(0, 13), 3000, 900, 0, 0, 0];
@@ -265,6 +270,8 @@ const SCENES: Record<string, () => Screen> = {
   fallback_running: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept, FALLBACK.running] }),
   fallback_too_slow: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept, FALLBACK.slow, CANARY.clear] }),
   fallback_unknown: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept, FALLBACK.unknown] }),
+  congested: () => screen(ON_AIR, FOUR(["ok", "ok", "congested", "ok"])),
+  congested_six: () => screen(ON_AIR, SIX("ok").map((r, i) => (i === 4 ? row(r.id, r.label, r.slot ?? "extra", r.protocol ?? "rtmp", "congested") : r))),
   fallback_switched: () =>
     screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { compressing: { kind: "switched", from: "h264_nvenc", to: "h264_mf", at_ms: SWITCHED_AT } }),
   fallback_failing: () =>
@@ -443,6 +450,8 @@ const tubeRow = (label: string, live: boolean): RecordRow => ({
 });
 const L7_ITEMS = (live: boolean): RecordItem[] => [
   item(at(9, 41, 7), "Sample Tube", { kind: "dropped", others_sending: true }, live ? "retrying" : "attention"),
+  item(at(9, 33, 40), "Example Live B", { kind: "uncongested" }, "done", 95),
+  item(at(9, 32, 5), "Example Live B", { kind: "congested" }, "attention"),
   item(at(9, 20, 12), null, { kind: "encoder_switched", from: "h264_nvenc", to: "h264_mf" }, "attention"),
   item(at(9, 16, 40), "Sample Tube", { kind: "back", tries: 3 }, "done", 132),
   item(at(9, 14, 28), "Sample Tube", { kind: "dropped", others_sending: false }, "attention"),

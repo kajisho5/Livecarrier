@@ -104,6 +104,7 @@ impl Sim {
                     dropped_at_ms: d.dropped_at().map(wall),
                     next_try_sec: None,
                     tries: d.tries(),
+                    congested_since_ms: None,
                 })
                 .collect(),
             awake: Awake::Held,
@@ -458,4 +459,46 @@ fn switching_to_the_fallback_and_failing_without_one_are_recorded_once() {
     });
     assert!(line.contains("\"h264_nvenc\"") && line.contains("\"h264_mf\""));
     assert_eq!(read_events(&line).events.len(), 1);
+}
+
+#[test]
+fn congestion_of_one_destination_is_recorded_with_its_length() {
+    // #45：詰まり始めた時刻と、消えたときに詰まっていた長さを書く。切れたら詰まりの終わりは書かない
+    use livecarrier_core::ipc::StateView as S;
+    let mut t = Tracker::new();
+    let mut whats = Vec::new();
+    let steps = [
+        (S::Sending, None, 0),
+        (S::Sending, Some(sec(10)), 12),
+        (S::Sending, Some(sec(10)), 20),
+        (S::Sending, None, 50),
+        (S::Sending, Some(sec(60)), 61),
+        (S::Reconnecting, None, 70),
+        (S::Sending, None, 80),
+    ];
+    for (state, since, at) in steps {
+        let mut s = status_with(state, CaptureView::Running, true);
+        s.destinations[0].congested_since_ms = since.map(wall);
+        whats.extend(
+            t.observe(&s, wall(sec(at)))
+                .into_iter()
+                .map(|e| (e.what, e.at_ms, e.seconds)),
+        );
+    }
+    let ours: Vec<_> = whats
+        .iter()
+        .filter(|(w, _, _)| matches!(w, What::Congested | What::Uncongested))
+        .cloned()
+        .collect();
+    assert_eq!(
+        ours,
+        [
+            (What::Congested, wall(sec(10)), None),
+            (What::Uncongested, wall(sec(50)), Some(40)),
+            (What::Congested, wall(sec(60)), None),
+        ]
+    );
+    assert!(whats
+        .iter()
+        .any(|(w, at, _)| matches!(w, What::Dropped { .. }) && *at == wall(sec(70))));
 }

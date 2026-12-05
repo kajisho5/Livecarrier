@@ -131,6 +131,7 @@ pub fn run() -> ExitCode {
             }
             Ok(Event::Answered) => unwritten = unwritten.saturating_sub(1),
             Ok(Event::Progress { unit, gen, block }) => engine.progress(unit, gen, block),
+            Ok(Event::Overrun { unit, gen }) => engine.overrun(unit, gen),
             Ok(Event::ClientConnected) => {
                 clients += 1;
                 alone_since = None;
