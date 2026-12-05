@@ -40,9 +40,20 @@ pub struct Screen {
     pub awake: Awake,
     /// 圧縮を予備の方式に切り替えたか、失敗し続けているか（#44）。送っていないときは「始めたまま」。
     pub compressing: crate::fallback::Compressing,
+    /// 取り込み・圧縮の処理の実測（#14、設計書 8.1）。送っていて、処理が動いていて、測れたときだけ値がある。
+    pub out: OutMeter,
     /// 開始前の点検（#12。見本 L3 の左下）。送っていないときで、現場ファイルを開いているときだけ出す。
     /// 同じPCに Livecanary の結果があれば最後に1行足す（#22）。その行は「始められる」に使わない。
     pub checks: Vec<Check>,
+}
+
+/// 送っている映像の欄に出す、取り込み・圧縮の処理の実測（#14）。分からない値は `None`。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct OutMeter {
+    /// 実時間の何倍で進んでいるか（100 倍した値）。
+    pub speed_hundredths: Option<u32>,
+    /// 処理を起動してから落としたコマの数。
+    pub dropped_frames: Option<u64>,
 }
 
 /// 上の帯の、いまの状態。
@@ -391,6 +402,7 @@ fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
         rows,
         awake: Awake::Off,
         compressing: crate::fallback::Compressing::AsStarted,
+        out: Default::default(),
         checks: pre
             .map(|r| {
                 r.checks
@@ -448,6 +460,15 @@ fn sending(status: &Status, f: &Facts) -> Screen {
         rows,
         awake: status.awake,
         compressing: status.compressing,
+        // 止めている途中と、処理が動いていないときは出さない（古い値を出さない）
+        out: if !stopping && status.capture == CaptureView::Running {
+            OutMeter {
+                speed_hundredths: status.out.speed_hundredths,
+                dropped_frames: status.out.dropped_frames,
+            }
+        } else {
+            OutMeter::default()
+        },
         checks: Vec::new(),
     }
 }
@@ -617,6 +638,7 @@ mod tests {
             destinations: Vec::new(),
             awake: Awake::Off,
             compressing: crate::fallback::Compressing::AsStarted,
+            out: Default::default(),
         }
     }
 
@@ -649,7 +671,51 @@ mod tests {
             destinations: dests,
             awake: Awake::Held,
             compressing: crate::fallback::Compressing::AsStarted,
+            out: Default::default(),
         }
+    }
+
+    #[test]
+    fn the_measured_speed_is_shown_only_while_the_capture_runs() {
+        let p = profile();
+        let k = keys(Key::Saved);
+        let measured = crate::ipc::OutView {
+            monitor_port: Some(40300),
+            speed_hundredths: Some(99),
+            dropped_frames: Some(3),
+        };
+        let shown = |st: &Status| {
+            decide(&Facts {
+                sender: Some(st),
+                venue: Some(&p),
+                keys: &k,
+                encoder: Pick::Chosen(VideoEncoder::Nvenc),
+                devices: Some(&FOUND),
+                ffmpeg: &Fingerprint::Matched,
+                canary: None,
+                trial: &[],
+            })
+            .out
+        };
+        let mut st = on_air(vec![dest("a", StateView::Sending)]);
+        st.out = measured.clone();
+        assert_eq!(
+            shown(&st),
+            OutMeter {
+                speed_hundredths: Some(99),
+                dropped_frames: Some(3)
+            }
+        );
+        // 取り込み・圧縮の処理を立ち上げ直しているあいだは、前の値を出さない
+        st.capture = CaptureView::Restarting;
+        assert_eq!(shown(&st), OutMeter::default());
+        // 止めている途中も出さない
+        let mut stopping = on_air(vec![dest("a", StateView::Sending)]);
+        stopping.out = measured;
+        stopping.on_air_sec = None;
+        assert_eq!(shown(&stopping), OutMeter::default());
+        // 送っていないときは何もない
+        assert_eq!(shown(&idle_status()), OutMeter::default());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // 送出の画面（見本 L1・L2・L3・L8）と、現場ファイルがないときの画面（L9）。1200×760 の図として描き、窓の大きさに合わせて拡大・縮小する。
 // 何を出すかは中核が決める（`Screen`）。ここでは位置と言葉だけを決める。
 import type { ReactNode } from "react";
-import { ENCODER_LABEL, type Row, type Screen } from "../backend";
+import { ENCODER_LABEL, type OutPicture, type Row, type Screen } from "../backend";
 import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
 import { CheckLine } from "./fields";
@@ -17,6 +17,15 @@ const FRAME_W = 427;
 const OUT_Y = 110;
 const RETURN_Y = 406;
 const FRAME_H = 240;
+// 送っている映像の右の音量の目盛り（見本 L2）。左右 6px の柱を 2px あけて並べ、上が 0 dB、下が -60 dB
+const METER_X = 465;
+const METER_W = 6;
+const METER_GAP = 2;
+const METER_FLOOR_DB = -60;
+const TICK_X = 484;
+const TICK_W = 4;
+// 目盛りの線：-6 dB から 12 dB ごと（見本と同じ 48px ごと）
+const TICK_DB = [-6, -18, -30, -42, -54];
 const JOIN_Y = OUT_Y + FRAME_H / 2; // 送っている映像の真ん中から幹が出る
 const STUB_X = 495;
 const TRUNK_X = 528;
@@ -72,6 +81,7 @@ export function Board({
   opening,
   on,
   recordLabel,
+  picture,
 }: {
   s: Screen;
   lang: Lang;
@@ -82,6 +92,8 @@ export function Board({
   on: Handlers;
   /** 記録を開く押す物の名前（L7、#13）。 */
   recordLabel: string;
+  /** 送っている映像の監視（#14）。 */
+  picture: OutPicture;
 }) {
   const ys = rowCenters(s.rows.length);
   const onAir = s.top.kind === "on_air";
@@ -102,8 +114,16 @@ export function Board({
         {s.action === "locked" && <LockButton open={false} filled label={words.lockedNote} onPress={on.locked} />}
       </TopBar>
 
-      <Caption y={OUT_Y - 17} left={words.out} right={words.outNote} />
-      <Frame y={OUT_Y} text={s.input === null ? ew.noInputYet : words.outFrame} />
+      <Caption
+        y={OUT_Y - 17}
+        left={words.out}
+        right={
+          s.out.speed_hundredths !== null && s.out.dropped_frames !== null
+            ? words.outMeasured(s.out.speed_hundredths, s.out.dropped_frames)
+            : words.outNote
+        }
+      />
+      <OutFrame s={s} picture={picture} words={words} noInput={ew.noInputYet} />
       <Caption y={RETURN_Y - 17} left={words.return} right={words.returnNote(s.return_video)} />
       <Frame y={RETURN_Y} text={words.returnFrame(s.return_video, onAir)} />
       {s.checks.length > 0 ? (
@@ -242,11 +262,67 @@ function Caption({ y, left, right }: { y: number; left: string; right: string })
   );
 }
 
-function Frame({ y, text }: { y: number; text: string }) {
+/** 送っている映像（#14）。画像があれば画像と音量、なければ状態の1文。送っていないときは目盛りも出さない。 */
+function OutFrame({ s, picture, words, noInput }: { s: Screen; picture: OutPicture; words: Words; noInput: string }) {
+  const sending = s.top.kind === "on_air" || s.top.kind === "stopping";
+  if (s.input === null) return <Frame y={OUT_Y} text={noInput} />;
+  if (!sending || picture.state === "off") return <Frame y={OUT_Y} text={words.outFrame} />;
+  const live = picture.state === "live" && picture.url !== null;
+  return (
+    <>
+      {live ? (
+        <div
+          className="absolute overflow-hidden rounded-[2px] border border-edge bg-well"
+          style={{ left: FRAME_X, top: OUT_Y, width: FRAME_W, height: FRAME_H }}
+        >
+          {/* 縦長（#40）も枠に収め、余りは暗いままにする */}
+          <img src={picture.url ?? undefined} alt={words.outNote} className="block h-full w-full object-contain" />
+        </div>
+      ) : (
+        <Frame
+          y={OUT_Y}
+          text={picture.state === "starting" ? words.outStarting : words.outStopped}
+          alert={picture.state === "stopped"}
+        />
+      )}
+      <Meters left={live ? picture.left_db : null} right={live ? picture.right_db : null} label={words.levels(live ? picture.left_db : null, live ? picture.right_db : null)} />
+    </>
+  );
+}
+
+/** 左右の音量の柱と目盛り（見本 L2）。値がない側は柱を描かない（無音と分からないを分けるため、無音は -60 dB の高さ 0 で描く）。 */
+function Meters({ left, right, label }: { left: number | null; right: number | null; label: string }) {
+  const height = (db: number) => (Math.min(0, Math.max(METER_FLOOR_DB, db)) / -METER_FLOOR_DB + 1) * FRAME_H;
+  return (
+    <svg
+      className="pointer-events-none absolute left-0 top-0"
+      width={STAGE_W}
+      height={STAGE_H}
+      role="img"
+      aria-label={label}
+    >
+      {[left, right].map((db, i) => {
+        const x = METER_X + i * (METER_W + METER_GAP);
+        return (
+          <g key={i}>
+            <rect x={x + 0.5} y={OUT_Y + 0.5} width={METER_W - 1} height={FRAME_H - 1} fill="var(--color-well)" stroke="var(--color-edge)" />
+            {db !== null && <rect x={x} y={OUT_Y + FRAME_H - height(db)} width={METER_W} height={height(db)} fill="var(--color-ink)" />}
+          </g>
+        );
+      })}
+      {TICK_DB.map((db) => (
+        <path key={db} d={`M${TICK_X} ${OUT_Y + (db / METER_FLOOR_DB) * FRAME_H}h${TICK_W}`} stroke="var(--color-faint)" strokeWidth={1} />
+      ))}
+    </svg>
+  );
+}
+
+function Frame({ y, text, alert = false }: { y: number; text: string; alert?: boolean }) {
   return (
     <div
-      className="absolute flex items-center justify-center rounded-[2px] border border-edge bg-well px-6 text-center text-[14px] text-mute"
+      className={`absolute flex items-center justify-center rounded-[2px] border border-edge bg-well px-6 text-center text-[14px] ${alert ? "text-amber" : "text-mute"}`}
       style={{ left: FRAME_X, top: y, width: FRAME_W, height: FRAME_H }}
+      role={alert ? "status" : undefined}
     >
       {text}
     </div>

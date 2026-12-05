@@ -262,7 +262,7 @@ fn requests_and_responses_round_trip() {
         assert_eq!(decode::<Request>(&line), Some(r));
     }
     let status = Response::Status {
-        status: Status {
+        status: Box::new(Status {
             session: Some(Session {
                 profile_name: "サンプル会場A".into(),
                 profile: SAMPLE.into(),
@@ -299,7 +299,8 @@ fn requests_and_responses_round_trip() {
             ],
             awake: Awake::Held,
             compressing: livecarrier_core::fallback::Compressing::AsStarted,
-        },
+            out: Default::default(),
+        }),
     };
     assert_eq!(decode::<Response>(&encode(&status)), Some(status));
     let refused = Response::Refused {
@@ -386,6 +387,7 @@ fn status(sending: bool, session: Option<&Session>) -> Status {
         }],
         awake: Awake::Off,
         compressing: livecarrier_core::fallback::Compressing::AsStarted,
+        out: Default::default(),
     }
 }
 

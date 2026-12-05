@@ -148,7 +148,7 @@ pub enum Notice {
     /// 送出役を起動した。
     Spawned { pid: u32 },
     /// 送出役のいまの状態。
-    Status(Status),
+    Status(Box<Status>),
     /// 送出役が見えなくなった。
     Lost(String),
     /// 送出役がつながらない（起動したが、つながらない）。

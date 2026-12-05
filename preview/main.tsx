@@ -21,6 +21,7 @@ import type {
   Screen,
   Slot,
   Top,
+  OutPicture,
   VenueFile,
 } from "../src/backend";
 import { EDIT_WORDS } from "../src/editText";
@@ -30,6 +31,7 @@ import { Board, type Opening } from "../src/view/Board";
 import { Editor, type Pane } from "../src/view/Editor";
 import { Record } from "../src/view/Record";
 import "../src/index.css";
+import outSample from "./out-sample.jpg";
 
 type Kind = "ok" | "congested" | "retrying" | "idle" | "ready" | "missing" | "unknown_key" | "connecting" | "key_rejected" | "could_not_start";
 
@@ -178,6 +180,7 @@ function screen(top: Top, rows: Row[], o: Partial<Screen> = {}): Screen {
     rows: reach(rows, trunk),
     awake: top.kind === "on_air" ? "held" : "off",
     compressing: { kind: "as_started" },
+    out: top.kind === "on_air" ? { speed_hundredths: 100, dropped_frames: 0 } : { speed_hundredths: null, dropped_frames: null },
     checks: onAir || top.kind === "no_venue" ? [] : OK_CHECKS,
     ...o,
     ...(o.rows ? { rows: reach(o.rows, trunk) } : {}),
@@ -579,6 +582,14 @@ if (sceneName in RECORD_SCENES) {
   const make = () => withChecks((SCENES[sceneName] ?? SCENES.L1)());
   const s = make();
   if (lang === "ja" && s.venue === "Sample Venue A") s.venue = "サンプル会場A";
+  // 送っている映像の監視（#14）。?monitor=starting|stopped で画像のないときを見る
+  const monitor = q.get("monitor");
+  const picture: OutPicture =
+    s.top.kind !== "on_air" && s.top.kind !== "stopping"
+      ? { state: "off", url: null, left_db: null, right_db: null }
+      : monitor === "starting" || monitor === "stopped"
+        ? { state: monitor, url: null, left_db: null, right_db: null }
+        : { state: "live", url: outSample, left_db: -14.2, right_db: -16.8 };
   const notice = q.get("notice") === "1" ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } }) : null;
   const opening: Opening =
     q.get("opening") === "1"
@@ -606,6 +617,7 @@ if (sceneName in RECORD_SCENES) {
         opening={opening}
         on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop }}
         recordLabel={RECORD_WORDS[lang].open}
+        picture={picture}
       />
     </StrictMode>,
   );

@@ -131,6 +131,52 @@ pub fn kill_children_with_me() -> io::Result<()> {
     Ok(())
 }
 
+/// 1つの処理だけを入れるジョブ（#14。窓が起動する監視の FFmpeg に使う）。
+/// ジョブのハンドルを閉じると（持ち主が落ちたときも）、OS が中の処理を止める。
+pub struct Job(HANDLE);
+
+// SAFETY: ハンドルは持ち主の構造体だけが使う
+unsafe impl Send for Job {}
+
+impl Job {
+    /// 閉じたら中の処理を止めるジョブを作り、`child` を入れる。
+    pub fn holding(child: &std::process::Child) -> io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: 渡す構造体はこの関数の中にあり、大きさを正しく渡す。child のハンドルは child が持っている間は有効
+        unsafe {
+            let job = CreateJobObjectW(null(), null());
+            if job.is_null() {
+                return Err(last_error());
+            }
+            let job = Self(job);
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) == 0
+            {
+                return Err(last_error());
+            }
+            if AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) == 0 {
+                return Err(last_error());
+            }
+            Ok(job)
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: 自分で作ったハンドルを一度だけ閉じる
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
 /// パイプの権限：ネットワーク越しの利用者を拒み、SYSTEM といまの利用者だけに許す。
 fn pipe_security(sid: &str) -> io::Result<PSECURITY_DESCRIPTOR> {
     let sddl = format!("D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;{sid})");

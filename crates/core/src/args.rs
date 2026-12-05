@@ -6,7 +6,7 @@
 //! - 行は引数の並びで持つ（シェルを通さない）。返すのは [`CommandLine`] で、記録に出すときは伏せる
 //! - 行に入れる設定は、M0 の検証（`docs/verification/2026-12-send-method.md`、`scripts/verify/`）で
 //!   動いたものと、公式の文書に書かれたものだけ。根拠は設計書 7.8 に書く
-//! - 監視の行は、見せ方（画像の大きさ・形）を決める #14 で足す
+//! - 送っている映像の監視の行は [`crate::monitor`]（#14）。取り込み・圧縮の行は監視の口にも書く（[`capture_with_monitor`]）
 //! - 決められないときは行を作らず、理由を返す
 
 use crate::check::Picked;
@@ -227,16 +227,56 @@ pub fn capture(
     picked: Option<&Picked>,
     handoff_ports: &[u16],
 ) -> Result<CommandLine, ArgsProblem> {
+    capture_line(profile, os, encoder, picked, handoff_ports, None)
+}
+
+/// 取り込み・圧縮の行に、送っている映像の監視の口（#14、設計書 8.1）への出力を足したもの。送出役はこれを使う。
+/// 監視の口へは配信先の口と同じ MPEG-TS を書き、書けなくても配信先の口へは書き続ける（`onfail=ignore`）。
+pub fn capture_with_monitor(
+    profile: &Profile,
+    os: Os,
+    encoder: VideoEncoder,
+    picked: Option<&Picked>,
+    handoff_ports: &[u16],
+    monitor_port: u16,
+) -> Result<CommandLine, ArgsProblem> {
+    capture_line(
+        profile,
+        os,
+        encoder,
+        picked,
+        handoff_ports,
+        Some(monitor_port),
+    )
+}
+
+fn capture_line(
+    profile: &Profile,
+    os: Os,
+    encoder: VideoEncoder,
+    picked: Option<&Picked>,
+    handoff_ports: &[u16],
+    monitor_port: Option<u16>,
+) -> Result<CommandLine, ArgsProblem> {
     if encoder.os() != os {
         return Err(ArgsProblem::EncoderNotForOs);
     }
     check_ports(handoff_ports)?;
+    if let Some(m) = monitor_port {
+        if m == 0 {
+            return Err(ArgsProblem::ZeroPort);
+        }
+        if handoff_ports.contains(&m) {
+            return Err(ArgsProblem::DuplicatePort);
+        }
+    }
     let mut args = input_and_encode(profile, os, encoder, picked)?;
     let slaves: Vec<String> = handoff_ports
         .iter()
         .map(|p| {
             format!("[f=mpegts:onfail=ignore]udp://{HANDOFF_HOST}:{p}?pkt_size={HANDOFF_PACKET}")
         })
+        .chain(monitor_port.map(crate::monitor::tee_slave))
         .collect();
     args.extend([s("-f"), s("tee"), slaves.join("|")]);
     Ok(CommandLine::new(args, Vec::new()))
@@ -472,6 +512,33 @@ mod tests {
         assert_eq!(gop_frames(&profile(30, 1, 1)), 30);
         assert_eq!(gop_frames(&profile(25, 1, 2)), 50);
         assert_eq!(gop_frames(&profile(24000, 1001, 4)), 96);
+    }
+
+    #[test]
+    fn the_monitor_port_is_one_more_output_that_may_fail() {
+        let p = profile(30, 1, 2);
+        let enc = VideoEncoder::Nvenc;
+        let line =
+            capture_with_monitor(&p, Os::Windows, enc, None, &[40000, 40001], 40002).unwrap();
+        let a = line.args_for_spawn();
+        assert_eq!(
+            a.last().unwrap(),
+            "[f=mpegts:onfail=ignore]udp://127.0.0.1:40000?pkt_size=1316|\
+             [f=mpegts:onfail=ignore]udp://127.0.0.1:40001?pkt_size=1316|\
+             [f=mpegts:onfail=ignore]udp://127.0.0.1:40002?pkt_size=1316"
+        );
+        // 監視の口のほかは、監視の口のない行と同じ
+        let plain = capture(&p, Os::Windows, enc, None, &[40000, 40001]).unwrap();
+        let b = plain.args_for_spawn();
+        assert_eq!(a[..a.len() - 1], b[..b.len() - 1]);
+        assert_eq!(
+            capture_with_monitor(&p, Os::Windows, enc, None, &[40000], 40000),
+            Err(ArgsProblem::DuplicatePort)
+        );
+        assert_eq!(
+            capture_with_monitor(&p, Os::Windows, enc, None, &[40000], 0),
+            Err(ArgsProblem::ZeroPort)
+        );
     }
 
     #[test]

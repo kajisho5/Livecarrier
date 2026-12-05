@@ -13,7 +13,9 @@ use livecarrier_sender::trial::run;
 use std::path::PathBuf;
 
 fn usage() -> ! {
-    eprintln!("usage: try_encode <ffmpeg> <encoder> <width>x<height> <fps> <bitrate_kbps> [rotate]");
+    eprintln!(
+        "usage: try_encode <ffmpeg> <encoder> <width>x<height> <fps> <bitrate_kbps> [rotate]"
+    );
     std::process::exit(2);
 }
 

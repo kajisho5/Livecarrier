@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   appInfo,
   EDIT_API,
+  monitorImage,
+  monitorView,
   newVenue,
   openVenue,
   RECORD_API,
@@ -13,6 +15,7 @@ import {
   windowReady,
   type EditError,
   type OrderError,
+  type OutPicture,
   type Screen,
   type VenueFile,
 } from "./backend";
@@ -26,6 +29,52 @@ import { Stage } from "./view/Stage";
 
 /** 状態を聞く間隔。送出役に聞く間隔（設計書 10.1）と同じ。 */
 const POLL_MS = 500;
+
+const NO_PICTURE: OutPicture = { state: "off", url: null, left_db: null, right_db: null };
+
+/** 送っている映像の監視（#14）。0.5 秒ごとに様子を受け取り、画像の番号が変わったときだけ画像を受け取る。
+ * 画像を出さない様子になったら、前の画像はすぐ消す（古い画像を出し続けない。設計書 8.5）。 */
+function useOutPicture(): OutPicture {
+  const [picture, setPicture] = useState<OutPicture>(NO_PICTURE);
+  useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    let shown: { n: number; url: string } | null = null;
+    const drop = () => {
+      if (shown !== null) URL.revokeObjectURL(shown.url);
+      shown = null;
+    };
+    const tick = async () => {
+      try {
+        const v = await monitorView();
+        if (!alive) return;
+        if (v.image === null) {
+          drop();
+        } else if (shown?.n !== v.image) {
+          const bytes = await monitorImage();
+          if (!alive) return;
+          drop();
+          if (bytes.byteLength > 0) shown = { n: v.image, url: URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" })) };
+        }
+        setPicture({ state: v.state, url: shown?.url ?? null, left_db: v.left_db, right_db: v.right_db });
+      } catch (error: unknown) {
+        // 窓から受け取れないときは、監視が動いていないものとして出す（古い画像は出さない）
+        console.error("monitor:", error);
+        if (!alive) return;
+        drop();
+        setPicture((p) => (p.state === "off" ? NO_PICTURE : { ...NO_PICTURE, state: "stopped" }));
+      }
+      if (alive) timer = window.setTimeout(() => void tick(), POLL_MS);
+    };
+    void tick();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      drop();
+    };
+  }, []);
+  return picture;
+}
 
 // 送出の画面（#11）。状態は 0.5 秒ごとにアプリから受け取り、そのまま描く。
 // 現場ファイルがなければ開くか作る（L9）。ロックを外すと現場を編集する（L10・L6）。
@@ -41,6 +90,7 @@ export function App() {
   const [opening, setOpening] = useState<Opening>(null);
   const [editing, setEditing] = useState<VenueFile | null>(null);
   const announced = useRef(false);
+  const picture = useOutPicture();
 
   useEffect(() => {
     let alive = true;
@@ -165,7 +215,7 @@ export function App() {
             }}
           />
         ) : (
-          <Board s={s} lang={lang} words={words} ew={ew} notice={notice} opening={opening} on={on} recordLabel={rw.open} />
+          <Board s={s} lang={lang} words={words} ew={ew} notice={notice} opening={opening} on={on} recordLabel={rw.open} picture={picture} />
         )}
       </Stage>
     </main>

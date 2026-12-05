@@ -15,7 +15,7 @@ use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -88,7 +88,7 @@ pub enum Response {
     /// 止めている。
     Stopping {},
     /// いまの状態。
-    Status { status: Status },
+    Status { status: Box<Status> },
     /// 終える。
     Bye {},
     /// 頼みを読めなかった。
@@ -191,6 +191,22 @@ pub struct Status {
     pub awake: Awake,
     /// 圧縮の様子：予備の方式に切り替えたか、失敗し続けているか（#44）。送っていないときは「始めたまま」。
     pub compressing: Compressing,
+    /// 送っている映像（#14、設計書 8.1）：監視の口と、取り込み・圧縮の処理の実測。
+    pub out: OutView,
+}
+
+/// 送っている映像の監視に使うもの（#14）。分からない値は `None`（推測で埋めない）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutView {
+    /// 取り込み・圧縮の処理が同じ映像を書いている、監視の口（127.0.0.1 の UDP）。送出の最中だけ。
+    /// 窓の監視の処理はここを読む。送出役は監視の処理に触れない。
+    pub monitor_port: Option<u16>,
+    /// 取り込み・圧縮の処理が、実時間の何倍で進んでいるか（100 倍した値。1.00 倍なら 100）。
+    /// 動いていて、最後の進み具合が新しいときだけ。
+    pub speed_hundredths: Option<u32>,
+    /// 取り込み・圧縮の処理を起動してから落としたコマの数（FFmpeg の `drop_frames`）。条件は速さと同じ。
+    pub dropped_frames: Option<u64>,
 }
 
 /// スリープを防ぐ頼みの様子。

@@ -119,6 +119,8 @@ export type Screen = {
   awake: "off" | "held" | "failed";
   /** 圧縮の方式を切り替えたか・失敗し続けているか（#44）。送っていないときは as_started。 */
   compressing: Compressing;
+  /** 取り込み・圧縮の処理の実測（#14）。送っていて、測れたときだけ値が入る。 */
+  out: OutMeter;
   /** 開始前の点検（#12、見本 L3 の左下）。送っていないときで、現場ファイルを開いているときだけ入る。 */
   checks: Check[];
 };
@@ -126,6 +128,27 @@ export type Screen = {
 export function screen(): Promise<Screen> {
   return invoke<Screen>("screen");
 }
+
+/** 取り込み・圧縮の処理の実測（#14、中核の `screen::OutMeter`）。速さは 100 倍した値。 */
+export type OutMeter = { speed_hundredths: number | null; dropped_frames: number | null };
+
+/** 送っている映像の監視の状態（#14、中核の `monitor::State`）。 */
+export type MonitorState = "off" | "starting" | "live" | "stopped";
+
+/** 送っている映像の監視の様子（窓の `monitor::View`）。`image` は出している画像の番号。 */
+export type MonitorView = { state: MonitorState; image: number | null; left_db: number | null; right_db: number | null };
+
+export function monitorView(): Promise<MonitorView> {
+  return invoke<MonitorView>("monitor_view");
+}
+
+/** 出している監視の画像（JPEG）。出していなければ空。 */
+export function monitorImage(): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("monitor_image");
+}
+
+/** 画面に描く監視の絵。`url` は画像（出さないときは null）。 */
+export type OutPicture = { state: MonitorState; url: string | null; left_db: number | null; right_db: number | null };
 
 /** 操作を受けなかった理由。`refused` の `reason.kind` は中核の `Refusal`。 */
 export type OrderError =

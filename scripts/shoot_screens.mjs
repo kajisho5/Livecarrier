@@ -29,6 +29,7 @@ const SHOTS = [
   ["L10_vertical", "en"], ["L10_vertical", "ja"], ["vertical", "en"], ["vertical", "ja"], ["vertical_test", "ja"],
   ["congested", "en"], ["congested", "ja"], ["congested_six", "ja"],
   ["fallback_switched", "en"], ["fallback_switched", "ja"], ["fallback_failing", "en"], ["fallback_failing", "ja"], ["fallback_failing", "ja", "notice=1"],
+  ["L2", "ja"], ["L2", "en", "monitor=starting"], ["L2", "ja", "monitor=stopped"], ["L2", "en", "monitor=stopped"], ["vertical", "ja", "monitor=stopped"],
   ["L7", "en"], ["L7", "ja"], ["L7_done", "en"], ["L7_done", "ja"], ["L7_empty", "en"], ["L7_worst", "en"], ["L7_worst", "ja"],
 ];
 
@@ -69,7 +70,7 @@ for (const [scene, lang, extra] of SHOTS) {
     return [...spill, ...overlap, ...outside];
   });
   problems += found.length;
-  const file = join(out, `${scene}-${lang}${extra ? "-" + extra.replace(/=.*/, "") : ""}.png`);
+  const file = join(out, `${scene}-${lang}${extra ? "-" + extra.replace(/=1$/, "").replace("=", "_") : ""}.png`);
   await page.screenshot({ path: file });
   console.log(`${file}${found.length ? "\n  " + found.join("\n  ") : ""}`);
 }

@@ -378,7 +378,8 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
 - 送り出しの行：`-i udp://127.0.0.1:口の番号?overrun_nonfatal=1 -map 0 -c copy`。RTMP と RTMPS は `-f flv` で「URL/キー」へ送る。SRT は `-f mpegts` で、URL の `streamid` にキーをパーセントエンコードして入れる。
 - RTMP の URL に `?` か `#` があるとき、SRT の URL に `#` があるときは、キーを足す場所を決められないので行を作らない。
 - 記録・エラー・画面に出すのは、伏せ字を通した形だけ（`crates/core/src/redact.rs`）。伏せるのは、分かっているキー（そのままの形とパーセントエンコードした形）、URL の `user:password@`、URL の `streamid`・`passphrase` などキーを入れる名前の値、RTMP の URL のアプリ名より後ろ。
-- 監視の行は見せ方を決める #14 で足す。送っている映像の監視（8.1）には、回したあとの映像を出す（受け渡しの映像は回したあとのため）。
+- 監視の口（#14）：取り込み・圧縮の行の `-f tee` に、配信先の口と同じ形の `[f=mpegts:onfail=ignore]udp://127.0.0.1:監視の口?pkt_size=1316` を1つ足す。監視の口は送出役が配信先の口と一緒に選び、状態で窓に知らせる。書けなくても配信先の口へは書き続ける。送っている映像の監視（8.1）には、回したあとの映像が出る（受け渡しの映像は回したあとのため）。
+- 監視の行（#14）：`-hide_banner -nostats -nostdin -loglevel info -i udp://127.0.0.1:監視の口?overrun_nonfatal=1`、画像は `-map 0:v:0 -vf fps=1,scale=480:-2 -c:v mjpeg -q:v 5 -f image2pipe pipe:1`、音量は `-map 0:a:0 -af asetnsamples=n=4800,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.1.Peak_level,ametadata=mode=print:key=lavfi.astats.2.Peak_level -f null -`。ametadata の print は情報の段で標準エラーに書くので `-loglevel info` にする。根拠：FFmpeg 8.1.4 の `doc/filters.texi`（fps、scale、asetnsamples、astats の `metadata`・`reset`、ametadata の `print`）、`doc/muxers.texi`（image2pipe、tee の `onfail`）（2026-12-05 確認）
 - 根拠：https://ffmpeg.org/ffmpeg-devices.html （dshow、avfoundation）、https://ffmpeg.org/ffmpeg-protocols.html （srt、udp）、https://ffmpeg.org/ffmpeg-formats.html （tee）、https://ffmpeg.org/ffmpeg.html （-progress）、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/libavformat/libsrt.c （2026-12-04 確認）
 - 未確認：キャプチャ機器での行（実機で確かめる。#19）。圧縮の部品ごとの細かい設定（プリセットなど）は入れていない。入れるときは検証してから足す。
 
@@ -388,6 +389,23 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
 
 - PCの中の受け渡しから読み、1秒に1枚の小さな画像と音量を出す。
 - 実測の速度、落としたコマ数、圧縮の遅れ。
+
+#### 作り（#14、2026-12-05 に自動で承認）
+
+- 取り込み・圧縮の処理は配信先の口に加えて監視の口にも同じ MPEG-TS を書く（7.8）。送出役は監視の口を選んで状態（`out.monitor_port`）で知らせるだけで、監視の処理は起動しない・待たない・止めない
+- 監視の処理は窓が起動する同梱の FFmpeg（指紋を確かめてから）。行は 7.8。画像は幅 480 px（縦横の比を保つ）の JPEG を 1 秒に 1 枚、音量は約 0.1 秒ごとの左右のピーク（dBFS）。中核の `crates/core/src/monitor.rs` が行・音量の行の読み取り・JPEG の区切り・何を出すかを決め、窓は `livecarrier_sender::monitor` で動かす
+- 監視の処理が終わったら 2 秒待って起動し直す。送出役には何も頼まない
+- 窓が落ちても監視の FFmpeg を残さない：Windows は監視の FFmpeg だけを入れた「閉じると中の処理を止める」ジョブ、macOS は送出役と同じ見張り役（控えは置き場の `monitor` フォルダ。送出役が立ち上がるときに監視を止めないため）
+- 出し方（何を出すかは中核の `monitor::view`）
+  - 送っていない：枠に「送っているあいだ、ここに出します」。目盛りは出さない
+  - 監視を起動して 8 秒までで、まだ画像がない：「監視を始めています」
+  - 画像が 3 秒より古い、監視が動いていない、窓の監視のスレッドが 2 秒より長く書いていない：「監視が止まっています」（8.5）を境目の色で出し、古い画像は出さない
+  - 新しい画像があれば画像を枠に収めて出す（縦長も枠に収め、余りは暗いまま）
+- 音量：見本 L2 のとおり枠の右に左右 2 本の柱。上が 0 dB、下が -60 dB で、目盛りの線は -6 dB から 12 dB ごと。1 秒より古い値は柱を描かない（分からないものを出さない）。無音は高さ 0 で描く
+- 実測の速度と落としたコマ数：取り込み・圧縮の処理の `-progress` の `speed` と `drop_frames`。処理が動いていて、最後の進み具合が 3 秒より新しいときだけ、「送出」の見出しの右に「実時間の 1.00 倍、落としたコマ 0」と出す。測れなければ「いま送っている映像」のまま。落としたコマ数は処理を起動してからの数（立ち上げ直すと 0 から）。色での判定は付けない
+- 圧縮の遅れは実時間の何倍かで表す（1.00 倍より小さければ遅れている）。別の数字は出さない
+- 見本：`docs/verification/2026-12-screens/monitor_*.png`（自動で承認。2026-12-05）
+- 自動確認：`scripts/verify/monitor_e2e.py`（workflow「build」の「Watch what is being sent」）
 
 ### 8.2 送られた映像
 
@@ -487,7 +505,7 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
 - 名前の下の線は直近 60 秒のうち送れた時間を灰色、送れなかった時間を境目の色で描く。いまの異常（つなぎ直し中・止まった）が続いている部分だけに色を付ける
 - 画面は見本と同じ 1200×760 の図として描き、窓の大きさに合わせて縦横そろえて拡大・縮小する
 - 配信先が5つ以上のときは、行の間隔を詰めて見本の高さに収める
-- 送っている映像・戻りの映像の絵は監視（#14・#15）で出す。それまでは暗い枠と短い文だけを出す
+- 送っている映像の絵と音量は監視（#14、8.1）で出す。戻りの映像の絵は #15 で出す。それまでは暗い枠と短い文だけを出す
 - 送出中の上の帯の右は本番ロックの鍵の印にする（7.5）
 - 送出役が断った操作は、理由を入力の説明の下に1行で出す（キーや URL は出さない）
 - 見本用のデータは `preview/` にだけ置く。`npm run build` の最後に、組み立てた窓の中身に見本の名前がないことを確かめる（`scripts/check_no_samples.mjs`）

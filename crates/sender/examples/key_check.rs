@@ -92,7 +92,7 @@ fn ask(client: &Client, request: Request, what: &str) -> Result<Response, String
 
 fn status(client: &Client) -> Result<Status, String> {
     match client.request(Request::Status {}) {
-        Ok(Response::Status { status }) => Ok(status),
+        Ok(Response::Status { status }) => Ok(*status),
         other => Err(format!("status: {other:?}")),
     }
 }

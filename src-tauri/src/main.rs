@@ -4,10 +4,12 @@
 // 機器の一覧（#9）と圧縮の部品を試すこと（#11）は窓が行う。送出役が何も送っていないときだけ、一度に1つだけ行う。
 // 現場ファイル（#11、見本 L9・L10・L6）は、開く・新しく作る・直すを窓が受ける。使えるかは中核の `profile::read` で確かめる。
 // 直した中身は、そのたびに現場ファイルへ保存する（#47、`livecarrier_sender::save`）。途中で落ちても前の中身か新しい中身のどちらかが残る。
+// 送っている映像の監視（#14）は窓のスレッドで動かす（`monitor`）。送出役は監視の口を知らせるだけで、監視が落ちても送出には触れない。
 // 配信キー（#10）は送出役が鍵の保管場所に保存する。窓は保存するときだけキーを送出役に渡し、自分では書かない・覚えない・記録しない。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod canary_file;
+mod monitor;
 mod records;
 
 use livecarrier_core::args::VideoEncoder;
@@ -41,6 +43,8 @@ use tauri::Manager;
 struct Shared {
     /// 送出役の最新の状態。つながっていなければ `None`（送っているかどうか分からない）。
     status: Mutex<Option<Status>>,
+    /// 送っている映像の監視（#14）。監視のスレッドが書き、画面が読む。
+    monitor: Arc<Mutex<monitor::Latest>>,
     /// 機器の一覧を取る・圧縮の部品を試す最中か。一度に1つだけ行い、行っているあいだは送出を始めない。
     listing: Mutex<()>,
     /// アプリの記録のファイル。
@@ -826,6 +830,21 @@ fn delete_keys(shared: &Shared, sender: &Path, old: &Profile, changes: &KeyChang
     }
 }
 
+/// 送っている映像の監視の様子（#14）。画面は 0.5 秒ごとに受け取る。
+#[tauri::command]
+fn monitor_view(shared: tauri::State<'_, Arc<Shared>>) -> monitor::View {
+    let wanted = monitor::port_of(lock(&shared.status).as_ref()).is_some();
+    lock(&shared.monitor).view(wanted)
+}
+
+/// 送っている映像の監視の画像（JPEG）。出していなければ空。画面は画像の番号が変わったときだけ受け取る。
+#[tauri::command]
+fn monitor_image(shared: tauri::State<'_, Arc<Shared>>) -> tauri::ipc::Response {
+    let wanted = monitor::port_of(lock(&shared.status).as_ref()).is_some();
+    let jpeg = lock(&shared.monitor).jpeg(wanted);
+    tauri::ipc::Response::new(jpeg.map(|j| j.as_ref().clone()).unwrap_or_default())
+}
+
 /// 画面に出すもの（#11）。中核が決めたものをそのまま渡す。
 #[tauri::command]
 fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
@@ -1208,7 +1227,7 @@ fn watch_sender(shared: Arc<Shared>) {
                         }
                     }
                 }
-                Notice::Status(status) => set_status(&shared, Some(status)),
+                Notice::Status(status) => set_status(&shared, Some(*status)),
             }
         }
         // 送っていないと分かったら、圧縮の部品を1回だけ試す（試せなかったときは、次に送っていないときにもう一度）。
@@ -1244,6 +1263,33 @@ fn watch_sender(shared: Arc<Shared>) {
     }
 }
 
+/// 送っている映像の監視のスレッドを起動する（#14）。用意できなければ記録に残し、起動しない
+/// （画面は、送っていれば「監視が止まっています」と出す）。
+fn start_monitor(shared: &Arc<Shared>) {
+    let found = (|| {
+        Ok::<_, std::io::Error>((
+            beside_this_exe(FFMPEG_EXE)?,
+            beside_this_exe(SENDER_EXE)?,
+            livecarrier_sender::paths::runtime_dir()?,
+        ))
+    })();
+    let (ffmpeg, sender, dir) = match found {
+        Ok(f) => f,
+        Err(e) => return record(&shared.log, &format!("cannot start the monitor: {e}")),
+    };
+    let reading = Arc::clone(shared);
+    let latest = Arc::clone(&shared.monitor);
+    std::thread::spawn(move || {
+        monitor::run(
+            ffmpeg,
+            sender,
+            dir,
+            move || monitor::port_of(lock(&reading.status).as_ref()),
+            latest,
+        )
+    });
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -1254,6 +1300,8 @@ fn main() {
             delete_key,
             key_state,
             screen,
+            monitor_view,
+            monitor_image,
             start_all,
             start_output,
             stop_output,
@@ -1293,6 +1341,7 @@ fn main() {
             app.manage(Arc::clone(&shared));
             let checking = Arc::clone(&shared);
             std::thread::spawn(move || check_ffmpeg(&checking));
+            start_monitor(&shared);
             std::thread::spawn(move || watch_sender(shared));
             Ok(())
         })
