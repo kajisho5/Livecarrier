@@ -2,18 +2,23 @@
 // 直した中身は、少し待ってからアプリに渡す。使えるかは中核が決め、使えない点は欄の下に出す（画面では判断しない）。
 // 名前は打ち終えたときに渡す（名前を変えると配信キーを新しい名前の下へ移すため、打っている途中の名前では移さない）。
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EditApi, EditError, InputEdit, KeyAnswer, Problem, Rotate, Screen, VenueFile, VenueMonitor, VenueOutput } from "../backend";
+import { PASSPHRASE_REF } from "../backend";
+import type { EditApi, EditError, InputEdit, KeyAnswer, Problem, Rotate, Screen, VenueFile, VenueMonitor, VenueOutput, VenuePair } from "../backend";
 import type { EditWords } from "../editText";
 import type { Lang, Words } from "../text";
 import { STAGE_H, STAGE_W, TopBar } from "./Board";
 import { CheckLine, KeyField, NumberField, SelectField, Segmented, TextField, type Option } from "./fields";
-import { LockButton, PillButton } from "./parts";
+import { LicensesLink, LockButton, PillButton } from "./parts";
 
 /** 入力の向きの選び方（#40）。 */
 const ROTATES: readonly Rotate[] = ["none", "clockwise", "counterclockwise"];
 
-/** 左の一覧の項目。監視の設定（#16）は配信先のあと、一覧の最後に置く。 */
-export type Pane = { kind: "input" } | { kind: "output"; id: string } | { kind: "monitor" };
+/** 左の一覧の項目。監視の設定（#16）と二重化（#18）は配信先のあと、一覧の最後に置く。 */
+export type Pane = { kind: "input" } | { kind: "output"; id: string } | { kind: "monitor" } | { kind: "pair" };
+
+/** 二重化を使い始めたときに入れておく値。相手のアドレスは空にして、人に書いてもらう。
+ * 秒数は設計書 7.6 の 5 秒・10 秒。戻りで確かめられないときは、2台が同じキーへ送らないよう「人が始める」にしておく。 */
+const PAIR_START: VenuePair = { peer: "", port: 47100, lost_sec: 5, failing_sec: 10, without_return: "stay" };
 
 // 見本から測った位置
 const LIST_X = 28;
@@ -44,6 +49,7 @@ export function Editor({
   onDone,
   first = { kind: "input" },
   shownProblems = [],
+  onLicenses,
 }: {
   s: Screen;
   initial: VenueFile;
@@ -56,6 +62,8 @@ export function Editor({
   first?: Pane;
   /** はじめから出す使えない点（撮影用の見本で、使えない点の出方を撮るため）。 */
   shownProblems?: Problem[];
+  /** ライセンスの文を開く（#20）。 */
+  onLicenses?: () => void;
 }) {
   const [draft, setDraft] = useState<VenueFile>(initial);
   const [applied, setApplied] = useState<VenueFile>(initial);
@@ -152,6 +160,12 @@ export function Editor({
       sub: watchedLabel(),
       trouble: hasProblem(["monitor"]),
     },
+    {
+      pane: { kind: "pair" },
+      title: ew.pair,
+      sub: draft.pair == null ? ew.pairOff : roleLabel(draft.role),
+      trouble: hasProblem(["pair", "role"]),
+    },
   ];
   const paneKey = (p: Pane) => (p.kind === "output" ? `output:${p.id}` : p.kind);
   const shownOutput = pane.kind === "output" ? draft.outputs[outputIndex(pane.id)] : undefined;
@@ -177,6 +191,9 @@ export function Editor({
     "audio.channels",
     ...draft.outputs.flatMap((_, i) => ["label", "slot", "protocol", "url", "return_url"].map((f) => `outputs[${i}].${f}`)),
     ...["silence_sec", "freeze_sec", "black_sec", "audio_target_lufs", "alarm_sound", "watch"].map((f) => `monitor.${f}`),
+    "role",
+    "pair",
+    ...["peer", "port", "lost_sec", "failing_sec", "without_return"].map((f) => `pair.${f}`),
   ]);
   const elsewhere = problems.filter((p) => !fieldPaths.has(p.path));
 
@@ -247,9 +264,10 @@ export function Editor({
       {branchShown && (
         <div className="absolute bg-ink" style={{ left: BRANCH_X, top: branchY - 1.5, width: PANE_X - 16 - BRANCH_X, height: 3 }} aria-hidden="true" />
       )}
-      <p className="absolute m-0 text-[13px] leading-[20px] text-mute" style={{ left: LIST_X, top: NOTE_TOP, width: 300 }}>
-        {ew.keysNote}
-      </p>
+      <div className="absolute" style={{ left: LIST_X, top: NOTE_TOP, width: 300 }}>
+        <p className="m-0 text-[13px] leading-[20px] text-mute">{ew.keysNote}</p>
+        {onLicenses !== undefined && <LicensesLink label={ew.licenses} onPress={onLicenses} />}
+      </div>
 
       {/* 右の欄 */}
       {/* 問題が多いときは欄ごとに縦に流す（見本の 760 の高さに収まらない最悪の場合のため） */}
@@ -259,7 +277,9 @@ export function Editor({
           ? outputPane(shownOutput, outputIndex(shownOutput.id))
           : shownPane.kind === "monitor"
             ? monitorPane()
-            : inputPane()}
+            : shownPane.kind === "pair"
+              ? pairPane()
+              : inputPane()}
         {elsewhere.length > 0 && (
           <div className="mt-3 text-[13px] leading-[19px] text-amber">
             <p className="m-0">{ew.problemsElsewhere}</p>
@@ -601,6 +621,106 @@ export function Editor({
     );
   }
 
+  function roleLabel(role: string): string {
+    return role === "backup-standby" ? ew.roleStandby : role === "backup-hot" ? ew.roleHot : ew.roleMain;
+  }
+
+  function pairPane() {
+    const p = draft.pair ?? null;
+    const set = (patch: Partial<VenuePair>, now = false) => {
+      const cur = latest.current.pair;
+      if (cur == null) return;
+      change({ ...latest.current, pair: { ...cur, ...patch } }, now);
+    };
+    // 常時送出のバックアップは画面では選ばせないが、現場ファイルにあれば黙って替えずにそのまま出す
+    const roles = ["main", "backup-standby", ...(draft.role === "backup-hot" ? ["backup-hot"] : [])];
+    return (
+      <>
+        <PaneTitle title={ew.pair} note={ew.savesAsYouType} />
+        <div className="grid grid-cols-2 gap-x-5">
+          <Segmented
+            label={ew.pairUse}
+            value={p === null ? "off" : "on"}
+            options={[
+              { value: "on", label: ew.pairUseOn },
+              { value: "off", label: ew.pairUseOff },
+            ]}
+            problem={problemAt("pair")}
+            onChange={(v) => {
+              const cur = latest.current;
+              if (v === "on" && cur.pair == null) change({ ...cur, pair: PAIR_START }, true);
+              // 待機のバックアップは二重化なしでは使えないので、メインに戻す
+              if (v === "off" && cur.pair != null) {
+                change({ ...cur, pair: null, role: cur.role === "backup-standby" ? "main" : cur.role }, true);
+                // まだアプリに渡していない二重化の合言葉は、ここで消す（渡したものはアプリが消す）
+                if (applied.pair == null) void api.deleteKey(applied.name, PASSPHRASE_REF).catch(() => undefined);
+              }
+            }}
+          />
+          {p !== null && (
+            <Segmented
+              label={ew.thisPc}
+              value={draft.role}
+              options={roles.map((r) => ({
+                value: r,
+                label: roles.length > 2 ? (r === "backup-standby" ? ew.roleStandbyShort : r === "backup-hot" ? ew.roleHotShort : ew.roleMain) : roleLabel(r),
+              }))}
+              problem={problemAt("role")}
+              onChange={(r) => change({ ...latest.current, role: r }, true)}
+            />
+          )}
+        </div>
+        {p === null ? (
+          <p className="m-0 -mt-2 text-[13px] leading-[18px] text-mute">{ew.pairNote}</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-x-5">
+              <TextField label={ew.peer} value={p.peer} placeholder="192.168.10.20:47100" problem={problemAt("pair.peer")} onChange={(peer) => set({ peer })} />
+              <NumberField label={ew.pairPort} value={p.port} lang={lang} grouping={false} problem={problemAt("pair.port")} onChange={(port) => set({ port })} />
+              <KeyBox
+                key={PASSPHRASE_REF}
+                api={api}
+                ew={ew}
+                venueName={applied.name}
+                keyRef={PASSPHRASE_REF}
+                label={ew.passphrase}
+                rejected={ew.passphraseRejected}
+              />
+              <Segmented
+                label={ew.withoutReturn}
+                value={p.without_return}
+                options={[
+                  { value: "stay", label: ew.withoutReturnStay },
+                  { value: "take_over", label: ew.withoutReturnTakeOver },
+                ]}
+                problem={problemAt("pair.without_return")}
+                onChange={(v) => set({ without_return: v === "take_over" ? "take_over" : "stay" }, true)}
+              />
+              <NumberField
+                label={ew.lostAfter}
+                value={p.lost_sec}
+                unit={ew.seconds}
+                lang={lang}
+                problem={problemAt("pair.lost_sec")}
+                onChange={(n) => set({ lost_sec: n })}
+              />
+              <NumberField
+                label={ew.failingAfter}
+                value={p.failing_sec}
+                unit={ew.seconds}
+                lang={lang}
+                problem={problemAt("pair.failing_sec")}
+                onChange={(n) => set({ failing_sec: n })}
+              />
+            </div>
+            <p className="m-0 -mt-2 text-[13px] leading-[18px] text-mute">{ew.pairNote}</p>
+            <p className="m-0 mt-[6px] text-[13px] leading-[18px] text-mute">{ew.pairOffNote}</p>
+          </>
+        )}
+      </>
+    );
+  }
+
   function removeOutput(o: VenueOutput) {
     // まだアプリに渡していない配信先のキーは、ここで消す（渡したものはアプリが消す）
     const known = applied.outputs.some((x) => x.key_ref === o.key_ref);
@@ -630,7 +750,21 @@ function PaneTitle({ title, note }: { title: string; note: string }) {
 }
 
 /** 配信キーの欄と、その状態。キーそのものは画面に戻ってこない。 */
-function KeyBox({ api, ew, venueName, keyRef }: { api: EditApi; ew: EditWords; venueName: string; keyRef: string }) {
+function KeyBox({
+  api,
+  ew,
+  venueName,
+  keyRef,
+  label = ew.key,
+  rejected = ew.keyRejected,
+}: {
+  api: EditApi;
+  ew: EditWords;
+  venueName: string;
+  keyRef: string;
+  label?: string;
+  rejected?: string;
+}) {
   const [state, setState] = useState<"checking" | "saved" | "missing" | "unknown">("checking");
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -653,7 +787,7 @@ function KeyBox({ api, ew, venueName, keyRef }: { api: EditApi; ew: EditWords; v
     state === "saved" ? ew.keySaved : state === "missing" ? ew.keyMissing : state === "unknown" ? ew.keyUnknown : "";
   return (
     <KeyField
-      label={ew.key}
+      label={label}
       placeholder={placeholder}
       holdToShow={ew.holdToShow}
       problem={problem}
@@ -663,7 +797,7 @@ function KeyBox({ api, ew, venueName, keyRef }: { api: EditApi; ew: EditWords; v
             setProblem(ew.keyAnswer(a));
             check();
           },
-          () => setProblem(ew.keyRejected),
+          () => setProblem(rejected),
         );
       }}
     />

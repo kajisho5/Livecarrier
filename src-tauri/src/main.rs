@@ -153,9 +153,18 @@ enum Order {
         /// 試し圧縮に通った予備の方式（#44）。
         fallback: Option<VideoEncoder>,
     },
+    /// 待機のバックアップとして待つ（#18）。中身は `Start` と同じ（点検を通ったあとに頼む）。
+    Standby {
+        outputs: Vec<String>,
+        devices: Option<Picked>,
+        fallback: Option<VideoEncoder>,
+    },
+    /// 引き継いだバックアップを、メインへ戻す（#18。画面では長押し）。
+    HandBack,
     /// 送出の最中に、配信先を1つ始める。
     StartOutput(String),
     StopOutput(String),
+    /// 送出を止める。待っていれば待機もやめる（#18）。
     StopAll,
 }
 
@@ -372,6 +381,7 @@ fn refresh_keys(shared: &Shared) {
 }
 
 /// 配信キーを保存する（同じ名前があれば置き換える）。空、または空白・制御文字を含むキーは送らない。
+/// 二重化の合言葉（`@pair`）も同じ頼みで保存する。
 #[tauri::command]
 async fn save_key(
     shared: tauri::State<'_, Arc<Shared>>,
@@ -379,6 +389,12 @@ async fn save_key(
     key_ref: String,
     key: String,
 ) -> Result<KeyAnswer, String> {
+    // 二重化の合言葉は 12 文字以上（送出役は短い合言葉では待たない。保存する前に断る）
+    if key_ref == livecarrier_core::pair::PASSPHRASE_REF
+        && !livecarrier_core::pair::passphrase_ok(&key)
+    {
+        return Err("the passphrase is shorter than 12 characters".to_owned());
+    }
     let key = StreamKey::new(key)
         .ok_or_else(|| "the key is empty, or has spaces or control characters".to_owned())?;
     let request = Request::SaveKey {
@@ -633,6 +649,12 @@ async fn record_view(
 enum Exported {
     Saved,
     Cancelled,
+}
+
+/// アプリと一緒に配る部品のライセンスの文（#20）。`scripts/release/notices.py` が作り、組み立てのときにアプリへ埋め込む。
+#[tauri::command]
+fn notices() -> &'static str {
+    include_str!("../THIRD-PARTY-NOTICES.txt")
 }
 
 /// 記録を CSV に書き出す。表の見出しと文は画面の言葉で受け取る。場所は OS の保存の窓で選ぶ。
@@ -948,6 +970,42 @@ async fn start_all(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), OrderErr
     .await
 }
 
+/// 待機のバックアップとして待つ（#18）。「すべて始める」と同じ点検（試し圧縮も）を通ったときだけ待つ。
+#[tauri::command]
+async fn standby(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), OrderError> {
+    let shared = Arc::clone(&shared);
+    let (outputs, devices, fallback) = prepare(&shared, None).await?;
+    order(
+        &shared,
+        Order::Standby {
+            outputs,
+            devices,
+            fallback,
+        },
+    )
+    .await
+}
+
+/// 待機をやめる（#18）。待っていて、送っていないときだけ（引き継いで送っているあいだは、配信先ごとの長押しで止める）。
+#[tauri::command]
+async fn stop_standby(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), OrderError> {
+    let waiting = lock(&shared.status).as_ref().is_some_and(|st| {
+        st.session.is_none() && st.pair.as_ref().is_some_and(|p| p.standby.is_some())
+    });
+    if !waiting {
+        return Err(OrderError::Refused {
+            reason: Refusal::NotStandby,
+        });
+    }
+    order(&shared, Order::StopAll).await
+}
+
+/// 引き継いだバックアップを、メインへ戻す（#18。画面では長押し）。
+#[tauri::command]
+async fn hand_back(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), OrderError> {
+    order(&shared, Order::HandBack).await
+}
+
 /// 配信先を1つ始める。送っていなければ、開始前の点検を通ったときだけ、その配信先だけで送出を始める。
 #[tauri::command]
 async fn start_output(
@@ -1132,6 +1190,25 @@ fn carry_out(
         .is_some();
     let answer = match order {
         Order::StopAll => supervisor.stop(),
+        Order::HandBack => supervisor.hand_back(),
+        Order::Standby {
+            outputs,
+            devices,
+            fallback,
+        } => {
+            let _idle = shared.listing.try_lock().map_err(|_| OrderError::Busy)?;
+            let venue = lock(&shared.venue).clone().ok_or(OrderError::NoVenue)?;
+            let Pick::Chosen(encoder) = *lock(&shared.pick) else {
+                return Err(OrderError::NoEncoder);
+            };
+            supervisor.standby(
+                profile::write(&venue),
+                encoder_name(encoder),
+                *fallback,
+                devices.clone(),
+                outputs.clone(),
+            )
+        }
         Order::StopOutput(id) => supervisor.stop_output(id.clone()),
         Order::StartOutput(id) => supervisor.start_output(id.clone()),
         Order::Start { .. } if sending => {
@@ -1215,6 +1292,7 @@ fn watch_sender(shared: Arc<Shared>) {
     *lock(&shared.orders) = Some(tx);
     let mut announced = false;
     let picking = Arc::new(AtomicBool::new(false));
+    let mut return_target = return_monitor::TargetOf::default();
     loop {
         for notice in supervisor.poll() {
             match notice {
@@ -1256,6 +1334,8 @@ fn watch_sender(shared: Arc<Shared>) {
                 Notice::Status(status) => set_status(&shared, Some(*status)),
             }
         }
+        // 二重化（#18）：戻りの映像の監視が確かめたことを送出役へ渡す（待機のバックアップが引き継ぐかを決めるのに使う）
+        forward_return_seen(&shared, &supervisor, &mut return_target);
         // 送っていないと分かったら、圧縮の部品を1回だけ試す（試せなかったときは、次に送っていないときにもう一度）。
         // 機器を使う現場を開いていて、まだ機器の一覧を取っていなければ取る（開始前の点検に出すため。#12）
         let want_pick = *lock(&shared.pick) == Pick::Checking;
@@ -1286,6 +1366,27 @@ fn watch_sender(shared: Arc<Shared>) {
             record(log, &format!("{o:?}: {result:?}"));
             let _ = reply.send(result);
         }
+    }
+}
+
+/// 戻りの映像の様子を送出役へ渡す（#18）。二重化のつながりを開いているときだけ。送出役は 3 秒より古いものを「分からない」にする。
+fn forward_return_seen(
+    shared: &Shared,
+    supervisor: &Supervisor,
+    target: &mut return_monitor::TargetOf,
+) {
+    let status = lock(&shared.status).clone();
+    let Some(status) = status.filter(|s| s.pair.is_some()) else {
+        return;
+    };
+    let wanted = target.get(Some(&status)).is_some();
+    let view = lock(&shared.return_monitor).view(wanted);
+    let seen = livecarrier_core::pair::return_seen_of(wanted, view.state, &view.findings);
+    if let Err(e) = supervisor.return_seen(seen) {
+        record(
+            &shared.log,
+            &format!("could not tell the sender about the return: {e}"),
+        );
     }
 }
 
@@ -1336,6 +1437,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             app_info,
+            notices,
             window_ready,
             list_devices,
             save_key,
@@ -1348,6 +1450,9 @@ fn main() {
             return_image,
             acknowledge_alarm,
             start_all,
+            standby,
+            stop_standby,
+            hand_back,
             start_output,
             stop_output,
             venue,

@@ -102,23 +102,24 @@ impl KeyChanges {
     }
 }
 
-/// `old` を `new` に置き換えるときに、配信キーをどうするか。
+/// `old` を `new` に置き換えるときに、配信キーと二重化の合言葉をどうするか。
 /// 新しく足した配信先のキーはまだないので、移すのは両方にある `key_ref` だけ。
+/// 二重化の合言葉（[`crate::pair::PASSPHRASE_REF`]）は配信キーと同じに扱う。`pair` を消したら合言葉も消す（#18）。
 pub fn key_changes(old: &Profile, new: &Profile) -> KeyChanges {
-    let new_refs: BTreeSet<&str> = new.outputs.iter().map(|o| o.key_ref.as_str()).collect();
-    let old_refs: BTreeSet<&str> = old.outputs.iter().map(|o| o.key_ref.as_str()).collect();
+    let refs = |p: &'_ Profile| -> BTreeSet<String> {
+        let mut r: BTreeSet<String> = p.outputs.iter().map(|o| o.key_ref.clone()).collect();
+        if p.pair.is_some() {
+            r.insert(crate::pair::PASSPHRASE_REF.to_owned());
+        }
+        r
+    };
+    let (new_refs, old_refs) = (refs(new), refs(old));
     let moves = if old.name == new.name {
         Vec::new()
     } else {
-        old_refs
-            .intersection(&new_refs)
-            .map(|r| (*r).to_owned())
-            .collect()
+        old_refs.intersection(&new_refs).cloned().collect()
     };
-    let deletes = old_refs
-        .difference(&new_refs)
-        .map(|r| (*r).to_owned())
-        .collect();
+    let deletes = old_refs.difference(&new_refs).cloned().collect();
     KeyChanges { moves, deletes }
 }
 
@@ -439,6 +440,42 @@ mod tests {
                 deletes: vec!["backup".into()],
             }
         );
+    }
+
+    #[test]
+    fn the_pair_passphrase_moves_and_goes_with_the_pair() {
+        use crate::profile::{Pair, WithoutReturn};
+        let pair = Pair {
+            peer: "192.0.2.20:47100".into(),
+            port: 47100,
+            lost_sec: 3,
+            failing_sec: 5,
+            without_return: WithoutReturn::Stay,
+        };
+        let mut old = starter("サンプル会場A");
+        old.outputs = vec![output("main")];
+        old.pair = Some(pair);
+        let mut new = old.clone();
+        new.name = "サンプル会場A 夜の部".into();
+        assert_eq!(
+            key_changes(&old, &new),
+            KeyChanges {
+                moves: vec!["@pair".into(), "main".into()],
+                deletes: vec![],
+            }
+        );
+        // 二重化をやめたら合言葉を消す
+        let mut off = old.clone();
+        off.pair = None;
+        assert_eq!(
+            key_changes(&old, &off),
+            KeyChanges {
+                moves: vec![],
+                deletes: vec!["@pair".into()],
+            }
+        );
+        // 二重化を始めたときは、まだ合言葉がないので何もしない
+        assert!(key_changes(&off, &old).is_empty());
     }
 
     #[test]

@@ -167,7 +167,7 @@ export function Record({
         </div>
       ) : (
         <>
-          <svg className="absolute left-0 top-0" width={STAGE_W} height={GRID_BOTTOM + 4} aria-hidden="true">
+          <svg className="absolute left-0 top-0" width={STAGE_W} height={GRID_BOTTOM + 4} aria-hidden="true" style={{ pointerEvents: "none" }}>
             {v.ticks.map((t, i) => (
               <line key={i} x1={lineX(t.x)} x2={lineX(t.x)} y1={GRID_TOP} y2={GRID_BOTTOM} stroke="var(--color-edge)" strokeWidth={1} />
             ))}
@@ -280,7 +280,7 @@ function RowLines({ r, y }: { r: RecordRow; y: number }) {
 }
 
 /** 送出の画面に戻る丸い押す物（44px、輪郭だけ）。 */
-function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
+export function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <button
       type="button"

@@ -33,7 +33,8 @@ export type Top =
   | { kind: "not_ready" }
   | { kind: "ready" }
   | { kind: "on_air"; seconds: number }
-  | { kind: "stopping" };
+  | { kind: "stopping" }
+  | { kind: "standing_by" };
 
 export type Detail =
   | { kind: "about"; key: Key | null }
@@ -106,10 +107,20 @@ export type Rotate = "none" | "clockwise" | "counterclockwise";
 
 export type ReturnView = { kind: "not_set" } | { kind: "from"; label: string };
 
+/** 二重化（#18、中核の `screen::PairBar`）。 */
+export type PairWhy = "lost" | "main_failing";
+export type PairLine =
+  | { kind: "unseen"; rejected: "malformed" | "bad_mac" | "unreadable" | "wrong_role" | "old" | null }
+  | { kind: "seen"; peer_sending: boolean; failing_sec: number | null }
+  | { kind: "held"; why: PairWhy }
+  | { kind: "took_over"; at: string; why: PairWhy; silent_sec: number | null }
+  | { kind: "peer_took_over" };
+export type PairBar = { role: "main" | "backup-hot" | "backup-standby"; line: PairLine };
+
 export type Screen = {
   venue: string | null;
   top: Top;
-  action: "start_all" | "locked" | null;
+  action: "start_all" | "locked" | "standby" | "stop_standby" | "hand_back" | null;
   input: InputView | null;
   compress: Compress;
   return_video: ReturnView | null;
@@ -123,6 +134,8 @@ export type Screen = {
   out: OutMeter;
   /** 開始前の点検（#12、見本 L3 の左下）。送っていないときで、現場ファイルを開いているときだけ入る。 */
   checks: Check[];
+  /** 二重化（#18、見本 L4）。送出役が二重化のつながりを開いているときだけ入る。 */
+  pair: PairBar | null;
 };
 
 export function screen(): Promise<Screen> {
@@ -203,6 +216,21 @@ export function startAll(): Promise<void> {
   return invoke<void>("start_all");
 }
 
+/** 待機のバックアップとして待つ（#18）。 */
+export function standby(): Promise<void> {
+  return invoke<void>("standby");
+}
+
+/** 待機をやめる（#18）。 */
+export function stopStandby(): Promise<void> {
+  return invoke<void>("stop_standby");
+}
+
+/** 引き継いだバックアップを、メインへ戻す（#18。長押し）。 */
+export function handBack(): Promise<void> {
+  return invoke<void>("hand_back");
+}
+
 export function startOutput(outputId: string): Promise<void> {
   return invoke<void>("start_output", { outputId });
 }
@@ -224,7 +252,25 @@ export type VenueFile = {
   audio: { bitrate_kbps: number | string; sample_rate: number | string; channels: number | string };
   outputs: VenueOutput[];
   monitor: VenueMonitor;
+  /** 二重化（#17・#18、設計書 7.6）。合言葉は書かない（鍵の保管場所に `@pair` の名前で置く）。 */
+  pair?: VenuePair | null;
 };
+
+export type VenuePair = {
+  peer: string;
+  port: number | string;
+  lost_sec: number | string;
+  failing_sec: number | string;
+  without_return: "take_over" | "stay";
+};
+
+/** 二重化の合言葉を置く名前（中核の `pair::PASSPHRASE_REF`）。 */
+export const PASSPHRASE_REF = "@pair";
+
+/** アプリと一緒に配る部品のライセンスの文（#20）。 */
+export function notices(): Promise<string> {
+  return invoke<string>("notices");
+}
 
 /** 監視の設定（#16、設計書 8.4）。`watch` は戻りを見る配信先の id（なければ戻りの URL がある最初の配信先）。 */
 export type VenueMonitor = {

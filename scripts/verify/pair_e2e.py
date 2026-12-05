@@ -12,7 +12,7 @@
   P3 人がメインを止めると、知らせが届かなくなっても、バックアップは引き継がない（受け口 B に届かない）
   P4 メインを始め直すと、バックアップはまたメインを見る
   P5 メインの窓と送出役を強制終了する（メインの PC が落ちた）。メインの FFmpeg が残らない
-  P6 バックアップが引き継ぎ、受け口 B に届く。引き継いだことが状態に出る
+  P6 バックアップが引き継ぎ、受け口 B に届く。引き継いだことと、その時刻（壁の時計）が状態に出る
   P7 メインが見えないあいだは、メインへ戻せない
   P8 メインを始め直すと、メインは「バックアップが引き継いだ」と知る
   P9 バックアップをメインへ戻す。バックアップは送るのをやめ、また待機する。受け口 B に届かなくなる
@@ -210,7 +210,9 @@ class Run(e2e.Run):
                                and "backup=sending" in p["line"], 90)
         arriving = self.wait_for(lambda: self.b_rx.count_since(self.now() - 2) > 0, 30)
         first_b = next((x for x in self.b_rx.arrivals if x > t), None)
-        self.step("P6 the backup takes over and destination B receives", bool(took and arriving),
+        # 引き継いだ時刻は壁の時計（画面に日本時間で出す）。2020 年より後であること
+        wall = bool(took) and took["pair"].get("at_ms", 0) > 1_577_836_800_000
+        self.step("P6 the backup takes over and destination B receives", bool(took and arriving and wall),
                   pair=took and took["pair"], b_receives_after_s=round(first_b - t, 1) if first_b else None)
 
         # P7 メインが見えないあいだは戻せない

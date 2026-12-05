@@ -81,6 +81,7 @@ export function NumberField({
   problem,
   lang,
   decimal = false,
+  grouping = true,
   onChange,
 }: {
   label: string;
@@ -90,11 +91,13 @@ export function NumberField({
   lang: string;
   /** 負の数と小数も数として持つ（音量の目標の -23.5 など）。 */
   decimal?: boolean;
+  /** 3桁ごとに区切って見せる。ポートの番号のように、量でない数では区切らない。 */
+  grouping?: boolean;
   onChange(v: number | string): void;
 }) {
   const id = useId();
   const [focused, setFocused] = useState(false);
-  const shown = typeof value === "number" && !focused ? value.toLocaleString(lang === "ja" ? "ja-JP" : "en-US") : String(value);
+  const shown = typeof value === "number" && !focused ? value.toLocaleString(lang === "ja" ? "ja-JP" : "en-US", { useGrouping: grouping }) : String(value);
   return (
     <Field label={label} problem={problem} htmlFor={id}>
       <div className={`${BOX} flex items-center px-3` + edge(problem)}>

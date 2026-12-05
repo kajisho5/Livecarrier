@@ -1,7 +1,7 @@
 // 画面の言葉（設計書 9.4）。英語を標準にし、OS の言葉が日本語なら日本語にする。
 // 日本語は見本 L8 の言い回しに合わせる。状態の判断はしない（中核が決めたものを言葉に直すだけ）。
 import { ENCODER_LABEL } from "./backend";
-import type { Check, Compress, Compressing, Detail, Finding, InputView, Key, OrderError, Protocol, Raised, ReturnView, Slot, Top } from "./backend";
+import type { Check, Compress, Compressing, Detail, Finding, InputView, Key, OrderError, PairBar, Protocol, Raised, ReturnView, Slot, Top } from "./backend";
 import { EDIT_WORDS } from "./editText";
 
 export type Lang = "en" | "ja";
@@ -38,6 +38,16 @@ export function clock(seconds: number): string {
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** 秒数を「14 s」「2 min 5 s」「1 h 3 min」（日本語は「14 秒」「2 分 5 秒」「1 時間 3 分」）にする。数と単位のあいだで折り返さない。 */
+export function span(lang: Lang, sec: number): string {
+  const nb = "\u00a0";
+  const [h, m, s] = [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60];
+  const u = lang === "ja" ? { h: "時間", m: "分", s: "秒" } : { h: "h", m: "min", s: "s" };
+  if (h > 0) return m > 0 ? `${h}${nb}${u.h} ${m}${nb}${u.m}` : `${h}${nb}${u.h}`;
+  if (m > 0) return s > 0 ? `${m}${nb}${u.m} ${s}${nb}${u.s}` : `${m}${nb}${u.m}`;
+  return `${s}${nb}${u.s}`;
+}
+
 /** 1970 年からのミリ秒を、このPCの時計の時:分にする（9:41 の形。切断の時刻とそろえる）。 */
 export function hhmm(ms: number): string {
   const d = new Date(ms);
@@ -52,6 +62,12 @@ export type Words = {
   topSmall(top: Top): string;
   topBig(top: Top): string;
   startAll: string;
+  /** 二重化（#18）：待機を始める・やめる・長押しでメインへ戻す。 */
+  standby: string;
+  stopStandby: string;
+  handBack: string;
+  /** 二重化の様子の1文（#18、見本 L4）。tone が attention なら琥珀色で出す。 */
+  pair(p: PairBar): { text: string; attention: boolean };
   /** 送出中のスリープ防止の印の説明（held は読み上げ用、failed は画面にも出す）。 */
   awakeHeld: string;
   awakeFailed: string;
@@ -125,6 +141,13 @@ const REFUSED: Record<Lang, Record<string, string>> = {
     ffmpeg_mismatch: "FFmpeg does not match this version. Reinstall Livecarrier.",
     ffmpeg_not_pinned: "FFmpeg is not set up for this build.",
     no_handoff_port: "Could not open a port inside this PC.",
+    use_standby: "This venue file is for the standby backup PC. Use Stand by.",
+    not_standby: "This venue file is not for a standby backup PC.",
+    passphrase_missing: "The pair passphrase is not saved. Save it when editing the venue.",
+    passphrase_unavailable: "Could not read the pair passphrase from this PC's key store.",
+    passphrase_too_short: "The pair passphrase is too short. Use 12 characters or more.",
+    pair_port_busy: "Could not open the pair port. Another program may be using it.",
+    cannot_hand_back: "Cannot hand back yet. The main PC is not seen sending.",
   },
   ja: {
     already_sending: "もう送っています。",
@@ -143,12 +166,19 @@ const REFUSED: Record<Lang, Record<string, string>> = {
     ffmpeg_mismatch: "FFmpeg がこのバージョンのものと違います。Livecarrier を入れ直してください。",
     ffmpeg_not_pinned: "この組み立てには FFmpeg が用意されていません。",
     no_handoff_port: "PCの中の受け渡しの口を開けませんでした。",
+    use_standby: "待機のバックアップの PC 用の現場ファイルです。「待機する」を使ってください。",
+    not_standby: "待機のバックアップの PC 用の現場ファイルではありません。",
+    passphrase_missing: "二重化の合言葉が保存されていません。現場の編集で保存してください。",
+    passphrase_unavailable: "この PC の鍵の保管場所から二重化の合言葉を読めませんでした。",
+    passphrase_too_short: "二重化の合言葉が短すぎます。12 文字以上にしてください。",
+    pair_port_busy: "二重化のポートを開けませんでした。ほかのプログラムが使っているかもしれません。",
+    cannot_hand_back: "まだ戻せません。メインの PC が送っているのを確かめられていません。",
   },
 };
 
 const EN: Words = {
   topSmall: (t) =>
-    t.kind === "on_air" ? "on air" : t.kind === "unknown" ? "sender not answering" : t.kind === "stopping" ? "" : "not sending",
+    t.kind === "on_air" ? "on air" : t.kind === "unknown" ? "sender not answering" : t.kind === "stopping" ? "" : t.kind === "standing_by" ? "backup PC" : "not sending",
   topBig: (t) =>
     ({
       unknown: "Unknown",
@@ -157,8 +187,45 @@ const EN: Words = {
       ready: "Ready",
       on_air: t.kind === "on_air" ? clock(t.seconds) : "",
       stopping: "Stopping",
+      standing_by: "Standing by",
     })[t.kind],
   startAll: "Start all",
+  standby: "Stand by",
+  stopStandby: "Stop standing by",
+  handBack: "Hold to hand back",
+  pair: (p) => {
+    const main = p.role === "main";
+    const l = p.line;
+    switch (l.kind) {
+      case "unseen": {
+        const why = l.rejected === "bad_mac" ? " Its notices do not match the passphrase." : "";
+        return { text: (main ? "The backup PC is out of sight." : "The main PC is out of sight.") + why, attention: true };
+      }
+      case "seen":
+        if (main) return { text: "The backup PC is standing by.", attention: false };
+        if (!l.peer_sending) return { text: "Standing by. The main PC is not sending.", attention: false };
+        if (l.failing_sec !== null) return { text: `Standing by. None of the main PC's outputs are getting through for ${span("en", l.failing_sec)}.`, attention: true };
+        return { text: "Standing by. The main PC is sending.", attention: false };
+      case "held":
+        return {
+          text:
+            (l.why === "lost" ? "The main PC is out of sight" : "None of the main PC's outputs are getting through") +
+            ", but the return feed is arriving. Not taking over.",
+          attention: true,
+        };
+      case "took_over": {
+        const why =
+          l.why === "lost"
+            ? l.silent_sec === null
+              ? "The main PC is out of sight."
+              : `The main PC has been out of sight for ${span("en", l.silent_sec)}.`
+            : "None of the main PC's outputs were getting through.";
+        return { text: `This PC took over at ${l.at}. ${why}`, attention: true };
+      }
+      case "peer_took_over":
+        return { text: "The backup PC took over and is sending.", attention: true };
+    }
+  },
   awakeHeld: "This PC will not sleep while sending",
   awakeFailed: "Sleep not blocked",
   compressing: (k) => {
@@ -315,7 +382,7 @@ const EN: Words = {
 
 const JA: Words = {
   topSmall: (t) =>
-    t.kind === "on_air" ? "送出中" : t.kind === "unknown" ? "送出役の応答なし" : t.kind === "stopping" ? "" : "送っていません",
+    t.kind === "on_air" ? "送出中" : t.kind === "unknown" ? "送出役の応答なし" : t.kind === "stopping" ? "" : t.kind === "standing_by" ? "バックアップの PC" : "送っていません",
   topBig: (t) =>
     ({
       unknown: "不明",
@@ -324,8 +391,45 @@ const JA: Words = {
       ready: "開始できます",
       on_air: t.kind === "on_air" ? clock(t.seconds) : "",
       stopping: "止めています",
+      standing_by: "待機中",
     })[t.kind],
   startAll: "すべて開始",
+  standby: "待機する",
+  stopStandby: "待機をやめる",
+  handBack: "長押しでメインへ戻す",
+  pair: (p) => {
+    const main = p.role === "main";
+    const l = p.line;
+    switch (l.kind) {
+      case "unseen": {
+        const why = l.rejected === "bad_mac" ? "届いた知らせが合言葉と合いません。" : "";
+        return { text: (main ? "バックアップの PC が見えません。" : "メインの PC が見えません。") + why, attention: true };
+      }
+      case "seen":
+        if (main) return { text: "バックアップの PC が待機しています。", attention: false };
+        if (!l.peer_sending) return { text: "待機しています。メインの PC は送っていません。", attention: false };
+        if (l.failing_sec !== null) return { text: `待機しています。メインの PC のどの配信先も ${span("ja", l.failing_sec)}送れていません。`, attention: true };
+        return { text: "待機しています。メインの PC は送っています。", attention: false };
+      case "held":
+        return {
+          text:
+            (l.why === "lost" ? "メインの PC が見えません" : "メインの PC のどの配信先も送れていません") +
+            "が、戻りの映像は届いています。引き継ぎません。",
+          attention: true,
+        };
+      case "took_over": {
+        const why =
+          l.why === "lost"
+            ? l.silent_sec === null
+              ? "メインの PC が見えません。"
+              : `メインの PC が ${span("ja", l.silent_sec)}見えていません。`
+            : "メインの PC のどの配信先も送れていませんでした。";
+        return { text: `この PC が ${l.at} に引き継ぎました。${why}`, attention: true };
+      }
+      case "peer_took_over":
+        return { text: "バックアップの PC が引き継いで送っています。", attention: true };
+    }
+  },
   awakeHeld: "送出中はこのPCをスリープさせません",
   awakeFailed: "スリープを止められません",
   compressing: (k) => {

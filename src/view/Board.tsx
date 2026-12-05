@@ -5,7 +5,7 @@ import { ENCODER_LABEL, type OutPicture, type ReturnPicture, type Row, type Scre
 import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
 import { CheckLine } from "./fields";
-import { AwakeMark, LockButton, lineStyle, MarkGlyph, PillButton, RecordButton, RoundButton, troubleColor } from "./parts";
+import { AwakeMark, HoldPillButton, LicensesLink, LockButton, lineStyle, MarkGlyph, PillButton, RecordButton, RoundButton, troubleColor } from "./parts";
 import symbol from "../../assets/logo/symbol-white.svg";
 
 export const STAGE_W = 1200;
@@ -55,6 +55,10 @@ export function rowCenters(n: number): number[] {
 
 export type Handlers = {
   startAll(): void;
+  /** 二重化（#18）：待機する・待機をやめる・長押しでメインへ戻す。 */
+  standby(): void;
+  stopStandby(): void;
+  handBack(): void;
   /** 送出中に鍵を押した（本番ロック。何も変えず、そう知らせる）。 */
   locked(): void;
   start(id: string): void;
@@ -69,6 +73,8 @@ export type Handlers = {
   acknowledge(): void;
   /** 本番の記録を開く（L7、#13）。 */
   record(): void;
+  /** ライセンスの文を開く（L9、#20）。 */
+  licenses(): void;
 };
 
 /** 現場ファイルを開いた結果の文（L9 の押す物の下）。開けたら出さない。 */
@@ -112,7 +118,13 @@ export function Board({
   const tight = !calm && s.checks.length > 4;
   return (
     <div className="relative select-none" style={{ width: STAGE_W, height: STAGE_H }} lang={lang}>
-      <TopBar venue={s.venue} small={words.topSmall(s.top)} big={words.topBig(s.top)} alarm={alarm === null ? null : words.alarm(alarm)}>
+      <TopBar
+        venue={s.venue}
+        small={words.topSmall(s.top)}
+        big={words.topBig(s.top)}
+        alarm={alarm === null ? null : words.alarm(alarm)}
+        pair={s.pair === null ? null : words.pair(s.pair)}
+      >
         <AwakeMark awake={s.awake} held={words.awakeHeld} failed={words.awakeFailed} />
         {alarm !== null ? (
           // 警報のあいだは「確認しました」だけを出す（見本 L5）。押すまで帯は消えない
@@ -123,6 +135,9 @@ export function Board({
             {editable && <LockButton open={false} label={ew.editVenue} onPress={on.edit} />}
             {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
             {s.action === "locked" && <LockButton open={false} filled label={words.lockedNote} onPress={on.locked} />}
+            {s.action === "standby" && <PillButton label={words.standby} primary onPress={on.standby} />}
+            {s.action === "stop_standby" && <PillButton label={words.stopStandby} primary={false} onPress={on.stopStandby} />}
+            {s.action === "hand_back" && <HoldPillButton label={words.handBack} onPress={on.handBack} />}
           </>
         )}
       </TopBar>
@@ -208,6 +223,7 @@ export function TopBar({
   small,
   big,
   alarm = null,
+  pair = null,
   children,
 }: {
   venue: string | null;
@@ -215,6 +231,8 @@ export function TopBar({
   big: string;
   /** 警報の1文（#16、見本 L5）。現場の名前の右に赤で出す。 */
   alarm?: string | null;
+  /** 二重化の様子の1文（#18、見本 L4）。警報がないときに、現場の名前の右に出す。人が動く必要があるときだけ琥珀色。 */
+  pair?: { text: string; attention: boolean } | null;
   children?: ReactNode;
 }) {
   return (
@@ -224,13 +242,22 @@ export function TopBar({
         Livecarrier
       </span>
       {venue !== null && (
-        <span className={`ml-3 truncate text-[15px] text-mute ${alarm === null ? "max-w-[420px]" : "max-w-[180px] shrink-0"}`} title={venue}>
+        <span className={`ml-3 truncate text-[15px] text-mute ${alarm === null && pair === null ? "max-w-[420px]" : "max-w-[180px] shrink-0"}`} title={venue}>
           {venue}
         </span>
       )}
       {alarm !== null && (
         <span role="alert" className="ml-4 line-clamp-2 min-w-0 flex-1 text-[15px] leading-[19px] text-red" title={alarm}>
           {alarm}
+        </span>
+      )}
+      {alarm === null && pair !== null && (
+        <span
+          role="status"
+          className={`ml-4 line-clamp-2 min-w-0 flex-1 text-[15px] leading-[19px] ${pair.attention ? "text-amber" : "text-mute"}`}
+          title={pair.text}
+        >
+          {pair.text}
         </span>
       )}
       <div className="ml-auto flex shrink-0 items-center gap-3 pl-4">
@@ -270,6 +297,7 @@ function OpenPanel({ ew, opening, on }: { ew: EditWords; opening: Opening; on: H
       <p className="m-0 mt-[33px] text-[13px] leading-[20px] text-mute" style={{ width: 380 }}>
         {ew.keysNote}
       </p>
+      <LicensesLink label={ew.licenses} onPress={on.licenses} />
     </div>
   );
 }
@@ -387,7 +415,7 @@ function Tree({ s, ys }: { s: Screen; ys: number[] }) {
   // 動いていない線を先に描き、流れている線を上に重ねる
   const order = (l: string) => (l === "idle" ? 0 : 1);
   return (
-    <svg className="absolute left-0 top-0" width={STAGE_W} height={STAGE_H} aria-hidden="true">
+    <svg className="absolute left-0 top-0" width={STAGE_W} height={STAGE_H} aria-hidden="true" style={{ pointerEvents: "none" }}>
       {s.rows.length > 0 && (
         <path d={`M${STUB_X} ${JOIN_Y}H${TRUNK_X}`} fill="none" {...lineStyle(s.trunk)} />
       )}

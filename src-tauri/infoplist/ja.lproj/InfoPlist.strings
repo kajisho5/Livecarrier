@@ -1,0 +1,3 @@
+/* #58：カメラとマイクの許可を求めるときの説明文（日本語） */
+NSCameraUsageDescription = "キャプチャ機器の映像を、設定した配信先へ送るために使います。";
+NSMicrophoneUsageDescription = "キャプチャ機器の音を、設定した配信先へ送るために使います。";

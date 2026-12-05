@@ -1,0 +1,3 @@
+/* #58：カメラとマイクの許可を求めるときの説明文（英語）。Info.plist と同じ文 */
+NSCameraUsageDescription = "Livecarrier sends the video from your capture device to the destinations you set.";
+NSMicrophoneUsageDescription = "Livecarrier sends the sound from your capture device to the destinations you set.";

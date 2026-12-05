@@ -37,7 +37,15 @@ const SHOTS = [
   ["L2", "en", "return=worst&alarm=worst"], ["L2", "ja", "return=worst&alarm=worst&sound=blocked"],
   ["monitor", "en"], ["monitor", "ja"], ["monitor_chosen", "en"], ["monitor_chosen", "ja"], ["monitor_cannot", "en"], ["monitor_cannot", "ja"],
   ["monitor_problems", "en"], ["monitor_problems", "ja"], ["monitor_worst", "en"], ["monitor_worst", "ja"],
+  ["edit_pair_off", "en"], ["edit_pair_off", "ja"], ["edit_pair_standby", "en"], ["edit_pair_standby", "ja"],
+  ["edit_pair_problems", "en"], ["edit_pair_problems", "ja"], ["edit_pair_worst", "en"], ["edit_pair_worst", "ja"],
+  ["licenses", "en"], ["licenses", "ja"], ["licenses_failed", "ja"],
   ["L7", "en"], ["L7", "ja"], ["L7_done", "en"], ["L7_done", "ja"], ["L7_empty", "en"], ["L7_worst", "en"], ["L7_worst", "ja"],
+  ["L4", "en"], ["L4", "ja"], ["took_over_failing", "en"], ["took_over_failing", "ja"],
+  ["standby_ready", "en"], ["standby_ready", "ja"], ["standby_seen", "en"], ["standby_seen", "ja"],
+  ["standby_unseen", "en"], ["standby_unseen", "ja"], ["standby_held", "en"], ["standby_held", "ja"],
+  ["main_backup_seen", "en"], ["main_backup_seen", "ja"], ["main_peer_took_over", "en"], ["main_peer_took_over", "ja"],
+  ["pair_worst", "en"], ["pair_worst", "ja"], ["L4", "ja", "return=frozen&alarm=frozen"],
 ];
 
 mkdirSync(out, { recursive: true });
@@ -74,7 +82,16 @@ for (const [scene, lang, extra] of SHOTS) {
           overlap.push(`overlap: ${boxes[i].t} / ${boxes[j].t}`);
       }
     const outside = boxes.filter((b) => b.r.right > 1200 || b.r.bottom > 760 || b.r.left < 0).map((b) => `outside: ${b.t}`);
-    return [...spill, ...overlap, ...outside];
+    // 押す物の真ん中を、ほかの要素が覆っていないか（覆われていると押せない）
+    const covered = [...document.querySelectorAll("#root button, #root input, #root select")]
+      .map((e) => ({ e, r: visible(e) }))
+      .filter(({ r }) => r.width > 0 && r.height > 0)
+      .filter(({ e, r }) => {
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return top !== null && top !== e && !e.contains(top) && !(e.labels && [...e.labels].some((l) => l.contains(top)));
+      })
+      .map(({ e }) => `covered: ${(e.getAttribute("aria-label") ?? e.textContent ?? e.tagName).slice(0, 30)}`);
+    return [...spill, ...overlap, ...outside, ...covered];
   });
   problems += found.length;
   const file = join(out, `${scene}-${lang}${extra ? "-" + extra.replace(/=1$/, "").replace(/=/g, "_").replace(/&/g, "-") : ""}.png`);
@@ -82,5 +99,5 @@ for (const [scene, lang, extra] of SHOTS) {
   console.log(`${file}${found.length ? "\n  " + found.join("\n  ") : ""}`);
 }
 await browser.close();
-console.log(problems === 0 ? "no spilled or overlapping text" : `${problems} problem(s)`);
+console.log(problems === 0 ? "no spilled or overlapping text, no covered controls" : `${problems} problem(s)`);
 process.exit(problems === 0 ? 0 : 1);

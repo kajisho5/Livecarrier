@@ -50,6 +50,18 @@ jobs:
       - run: npm ci
       - name: Type-check and build the window
         run: npm run build
+      # #20：リリースに並べる FFmpeg のソース・組み立ての設定・ライセンスの文を、毎回集められるかを確かめる
+      - name: Collect the FFmpeg sources for the release
+        run: scripts/release/ffmpeg_sources.sh build/third-party
+      # #20：アプリに埋め込むライセンスの文が、いまの部品と同じか（部品を変えたら作り直す）
+      - name: Check that the license notices are up to date
+        run: |
+          cargo fetch --locked
+          python3 -m zipfile -e build/third-party/ffmpeg-*-build-info.zip build/third-party/info
+          info=$(ls -d build/third-party/info/ffmpeg-*-build-info)
+          python3 scripts/release/notices.py \
+            --ffmpeg-licenses "$info/windows-x86_64/licenses" "$info/macos-arm64/licenses" \
+            --check src-tauri/THIRD-PARTY-NOTICES.txt
 
   app:
     name: Build the ${{ matrix.name }} app
@@ -437,9 +449,13 @@ jobs:
         cp build/ffmpeg/ffmpeg "src-tauri/binaries/ffmpeg-$triple" &&
         chmod +x src-tauri/binaries/*-"$triple" &&
         npm ci &&
-        npx tauri build --bundles app
+        npx tauri build --bundles app &&
+        codesign --force --sign - --entitlements src-tauri/Entitlements.plist target/release/bundle/macos/Livecarrier.app/Contents/MacOS/ffmpeg &&
+        codesign --force --sign - target/release/bundle/macos/Livecarrier.app/Contents/MacOS/livecarrier-sender
       products: target/release/bundle/macos/Livecarrier.app
       app_link: true
+      # #58：カメラとマイクの権限。アプリ本体に付ける。機器を開く FFmpeg には上の build で付け（送出役には付けない）、runway は付いた権限を残して署名し直す
+      entitlements: src-tauri/Entitlements.plist
     secrets: inherit
 
   mac-check:
@@ -482,6 +498,26 @@ jobs:
             grep -q '^Authority=Developer ID Application' "sign-$exe.txt"
             grep -q 'runtime' "sign-$exe.txt"
           done
+      - name: Check the camera and microphone descriptions and entitlements
+        # #58：許可を求めるときの説明文（英語と日本語）と、アプリ本体と FFmpeg に付けた権限
+        run: |
+          set -euxo pipefail
+          app=/Applications/Livecarrier.app
+          for key in NSCameraUsageDescription NSMicrophoneUsageDescription; do
+            /usr/libexec/PlistBuddy -c "Print :$key" "$app/Contents/Info.plist"
+            for lang in en ja; do
+              grep -q "^$key = " "$app/Contents/Resources/$lang.lproj/InfoPlist.strings"
+            done
+          done
+          for exe in "$app" "$app/Contents/MacOS/ffmpeg"; do
+            codesign -d --entitlements - --xml "$exe" > ent.plist
+            for key in com.apple.security.device.camera com.apple.security.device.audio-input; do
+              [ "$(/usr/libexec/PlistBuddy -c "Print :$key" ent.plist)" = true ]
+            done
+          done
+          # 送出役には付けない（機器を開かない）
+          codesign -d --entitlements - --xml "$app/Contents/MacOS/livecarrier-sender" > sender.plist 2>/dev/null || true
+          ! grep -q 'com.apple.security.device' sender.plist
       - name: Start the signed app and check that it runs
         run: |
           # app の確認と同じ3つを、署名と公証を通したアプリで確かめる
@@ -675,11 +711,22 @@ jobs:
               echo
               cat "$f"
             done
+            echo
+            echo "## 同梱の部品のソースとライセンス"
+            echo
+            echo "- アプリの中の「ライセンス」（現場ファイルを開く画面と、現場の編集の左下）に、一緒に配る部品のライセンスの文をまとめてある"
+            echo "- \`ffmpeg-*.tar.xz\`（と署名 \`.asc\`、署名した鍵 \`ffmpeg-devel.asc\`）：同梱の FFmpeg の組み立てに使ったソース（FFmpeg の公式のもの）"
+            echo "- \`ffmpeg-*-build-info.zip\`：Windows と macOS の FFmpeg の組み立ての設定（configure の行）とライセンスの文"
+            echo "- \`srt-*.tar.gz\`：FFmpeg に組み込んだ libsrt（MPL-2.0）のソース"
+            echo "- \`THIRD-PARTY-SHA256SUMS.txt\`：上のファイルの SHA-256"
+            echo "- FFmpeg は LGPL 2.1 以降で組み立てた。Livecarrier は FFmpeg プロジェクトのものではない"
           } >"$body"
           # 1.0 より前は試作として出す
           flag=""
           case "$VERSION" in 0.*) flag="--prerelease" ;; esac
           # 名前は Tauri が付ける形にそろえる
           mv signed/*.dmg "artifacts/Livecarrier_${VERSION}_aarch64.dmg"
+          # #20：同梱の FFmpeg のソース・組み立ての設定・ライセンスの文と、libsrt のソースを並べる
+          scripts/release/ffmpeg_sources.sh artifacts
           ls -la artifacts
           gh release create "v$VERSION" artifacts/* --target "$GITHUB_SHA" --title "Livecarrier $VERSION" --notes-file "$body" $flag

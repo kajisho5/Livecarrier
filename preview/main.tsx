@@ -30,6 +30,8 @@ import { RECORD_WORDS } from "../src/recordText";
 import { WORDS, type Lang } from "../src/text";
 import { Board, type Opening } from "../src/view/Board";
 import { Editor, type Pane } from "../src/view/Editor";
+import { Licenses } from "../src/view/Licenses";
+import NOTICES from "../src-tauri/THIRD-PARTY-NOTICES.txt?raw";
 import { Record } from "../src/view/Record";
 import "../src/index.css";
 import outSample from "./out-sample.jpg";
@@ -183,6 +185,7 @@ function screen(top: Top, rows: Row[], o: Partial<Screen> = {}): Screen {
     compressing: { kind: "as_started" },
     out: top.kind === "on_air" ? { speed_hundredths: 100, dropped_frames: 0 } : { speed_hundredths: null, dropped_frames: null },
     checks: onAir || top.kind === "no_venue" ? [] : OK_CHECKS,
+    pair: null,
     ...o,
     ...(o.rows ? { rows: reach(o.rows, trunk) } : {}),
   };
@@ -309,6 +312,44 @@ const SCENES: Record<string, () => Screen> = {
     }),
   no_venue: () =>
     screen({ kind: "no_venue" }, [], { venue: null, input: null, return_video: null }),
+  // 二重化（#18、見本 L4）
+  L4: () =>
+    screen(ON_AIR, FOUR(["ok", "ok", "idle", "idle"]), {
+      action: "hand_back",
+      pair: { role: "backup-standby", line: { kind: "took_over", at: "9:52", why: "lost", silent_sec: 14 } },
+    }),
+  took_over_failing: () =>
+    screen(ON_AIR, FOUR(["ok", "ok", "idle", "idle"]), {
+      action: "hand_back",
+      pair: { role: "backup-standby", line: { kind: "took_over", at: "9:52", why: "main_failing", silent_sec: 0 } },
+    }),
+  standby_ready: () =>
+    screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]).map((r) => ({ ...r, button: null })), { action: "standby" }),
+  standby_seen: () =>
+    screen({ kind: "standing_by" }, FOUR(["ready", "ready", "ready", "ready"]).map((r) => ({ ...r, button: null })), {
+      action: "stop_standby",
+      pair: { role: "backup-standby", line: { kind: "seen", peer_sending: true, failing_sec: null } },
+    }),
+  standby_unseen: () =>
+    screen({ kind: "standing_by" }, FOUR(["ready", "ready", "ready", "ready"]).map((r) => ({ ...r, button: null })), {
+      action: "stop_standby",
+      pair: { role: "backup-standby", line: { kind: "unseen", rejected: "bad_mac" } },
+    }),
+  standby_held: () =>
+    screen({ kind: "standing_by" }, FOUR(["ready", "ready", "ready", "ready"]).map((r) => ({ ...r, button: null })), {
+      action: "stop_standby",
+      pair: { role: "backup-standby", line: { kind: "held", why: "main_failing" } },
+    }),
+  main_backup_seen: () =>
+    screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { pair: { role: "main", line: { kind: "seen", peer_sending: false, failing_sec: null } } }),
+  main_peer_took_over: () =>
+    screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { pair: { role: "main", line: { kind: "peer_took_over" } } }),
+  pair_worst: () =>
+    screen(ON_AIR, FOUR(["ok", "retrying", "idle", "idle"]), {
+      venue: "サンプル会場A 定例配信 2026 年 12 月 4 日 夜の部 第二部 とても長い現場の名前",
+      action: "hand_back",
+      pair: { role: "backup-standby", line: { kind: "took_over", at: "23:59", why: "lost", silent_sec: 86399 } },
+    }),
   worst: () =>
     screen(ON_AIR, [
       row("a", "Example Live メイン配信 長い名前の配信先 その2", "main", "srt", "ok", 123456),
@@ -466,6 +507,36 @@ const EDIT_SCENES: Record<string, () => EditScene> = {
     v.monitor = { silence_sec: 4_294_967_295, freeze_sec: 4_294_967_295, black_sec: 4_294_967_295, audio_target_lufs: -23.5, alarm_sound: true, watch: "backup" };
     return { v, input: FOUND, first: { kind: "monitor" } };
   },
+  // 二重化の欄（#18）
+  edit_pair_off: () => ({ v: venueFile("Sample Venue A"), input: FOUND, first: { kind: "pair" } }),
+  edit_pair_standby: () => {
+    const v = venueFile("Sample Venue A");
+    v.role = "backup-standby";
+    v.pair = { peer: "192.168.10.20:47100", port: 47100, lost_sec: 5, failing_sec: 10, without_return: "stay" };
+    return { v, input: FOUND, first: { kind: "pair" }, key: true };
+  },
+  edit_pair_problems: () => {
+    const v = venueFile("Sample Venue A");
+    v.role = "backup-standby";
+    v.pair = { peer: "203.0.113.5:47100", port: 70000, lost_sec: 0, failing_sec: "1.5", without_return: "take_over" };
+    return {
+      v,
+      input: FOUND,
+      first: { kind: "pair" },
+      problems: [
+        { path: "pair.peer", kind: { kind: "not_lan" } },
+        { path: "pair.port", kind: { kind: "bad_port" } },
+        { path: "pair.lost_sec", kind: { kind: "not_positive" } },
+        { path: "pair.failing_sec", kind: { kind: "wrong_type", expected: "integer" } },
+      ],
+    };
+  },
+  edit_pair_worst: () => {
+    const v = venueFile("サンプル会場A 定例配信 2026 年 12 月 4 日 夜の部 第二部 とても長い現場の名前");
+    v.role = "backup-hot";
+    v.pair = { peer: "[fe80::1234:5678:9abc:def0]:65535", port: 65535, lost_sec: 4_294_967_295, failing_sec: 4_294_967_295, without_return: "take_over" };
+    return { v, input: FOUND, first: { kind: "pair" } };
+  },
 };
 
 // ---- 本番の記録（L7）。日本時間 8:30:00 に始め、いまは 9:42:48（見本と同じ）。
@@ -576,7 +647,15 @@ const noop = () => {};
 const root = createRoot(document.getElementById("root")!);
 const ew = EDIT_WORDS[lang];
 
-if (sceneName in RECORD_SCENES) {
+if (sceneName === "licenses" || sceneName === "licenses_failed") {
+  // ライセンスの文（#20）。本物の文をそのまま出す
+  const load = sceneName === "licenses" ? () => Promise.resolve(NOTICES) : () => Promise.reject(new Error("unreadable"));
+  root.render(
+    <StrictMode>
+      <Licenses lang={lang} ew={ew} venue={lang === "ja" ? "サンプル会場A" : "Sample Venue A"} small={WORDS[lang].topSmall({ kind: "ready" })} load={load} onBack={noop} />
+    </StrictMode>,
+  );
+} else if (sceneName in RECORD_SCENES) {
   const r = RECORD_SCENES[sceneName]();
   if (lang === "ja" && r.reply.view.profile_name === "Sample Venue A") r.reply.view.profile_name = "サンプル会場A";
   const api: RecordApi = {
@@ -615,7 +694,7 @@ if (sceneName in RECORD_SCENES) {
   };
   root.render(
     <StrictMode>
-      <Editor s={s} initial={e.v} lang={lang} words={WORDS[lang]} ew={ew} api={api} onDone={noop} first={e.first} shownProblems={e.problems} />
+      <Editor s={s} initial={e.v} lang={lang} words={WORDS[lang]} ew={ew} api={api} onDone={noop} first={e.first} shownProblems={e.problems} onLicenses={noop} />
     </StrictMode>,
   );
 } else {
@@ -700,7 +779,7 @@ if (sceneName in RECORD_SCENES) {
         ew={ew}
         notice={notice}
         opening={opening}
-        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop, acknowledge: noop }}
+        on={{ startAll: noop, standby: noop, stopStandby: noop, handBack: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop, acknowledge: noop, licenses: noop }}
         recordLabel={RECORD_WORDS[lang].open}
         picture={picture}
         returnPicture={returnPicture}

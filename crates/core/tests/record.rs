@@ -531,6 +531,7 @@ fn standing_by_taking_over_and_handing_back_are_recorded_once() {
             view,
             peer_took_over: false,
             return_seen: ReturnSeen::NotSet,
+            peer_silent_sec: Some(0),
         });
         s
     };
@@ -619,6 +620,7 @@ fn the_main_records_that_the_backup_took_over_once() {
             },
             peer_took_over: peer,
             return_seen: ReturnSeen::Receiving,
+            peer_silent_sec: Some(0),
         });
         s
     };

@@ -159,9 +159,12 @@ impl Devices {
 
 /// 一覧を取ってよいか。送出役が「何も送っていない」と答えたときだけ取る。
 /// 一覧のために機器を開くと、送っている映像を乱すおそれがあるため。`status` は送出役の最新の答え（なければ `None`）。
+/// 待機のバックアップとして待っているあいだ（#18）も取らない（いつ引き継いで機器を開くか分からないため）。
+/// 窓が現場を変える・試し圧縮をするかもこれで決めるので、待っているあいだは現場も変えない。
 pub fn may_list(status: Option<&Status>) -> Result<(), Why> {
     let status = status.ok_or(Why::SenderUnknown)?;
     let idle = status.session.is_none()
+        && status.pair.is_none()
         && status.capture == CaptureView::Stopped
         && status
             .destinations

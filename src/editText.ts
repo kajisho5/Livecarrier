@@ -10,6 +10,11 @@ export type EditWords = {
   openButton: string;
   newButton: string;
   keysNote: string;
+  /** ライセンスの文を見る（#20）。 */
+  licenses: string;
+  licensesBack: string;
+  licensesLoading: string;
+  licensesFailed: string;
   noInputYet: string;
   newVenueName: string;
   opened(r: OpenResult): string | null;
@@ -83,6 +88,30 @@ export type EditWords = {
   watchCannot(label: string): string;
   watchCannotNote: string;
   monitorNote: string;
+  // 二重化の設定（#18、設計書 7.6）
+  pair: string;
+  pairOff: string;
+  pairUse: string;
+  pairUseOn: string;
+  pairUseOff: string;
+  thisPc: string;
+  roleMain: string;
+  roleStandby: string;
+  roleHot: string;
+  /** 役割を3つから選ぶときの短い言葉（欄の幅に収めるため）。 */
+  roleStandbyShort: string;
+  roleHotShort: string;
+  peer: string;
+  pairPort: string;
+  lostAfter: string;
+  failingAfter: string;
+  withoutReturn: string;
+  withoutReturnTakeOver: string;
+  withoutReturnStay: string;
+  passphrase: string;
+  passphraseRejected: string;
+  pairNote: string;
+  pairOffNote: string;
 };
 
 /** 同梱の FFmpeg を使えない理由（中核の `Refusal` のうち FFmpeg のもの）。 */
@@ -116,8 +145,8 @@ const PROBLEM_EN: Record<string, string> = {
   bad_port: "The port must be 1 to 65535.",
   secret_in_url: "Put the key in the Key field, not in the address.",
   no_such_output: "No destination has this id.",
-  bad_peer: "Write an IP address and port, like 192.168.10.20:47100.",
-  not_lan: "Use an address inside this LAN, like 192.168.10.20:47100.",
+  bad_peer: "Write an IP address and a port, as address:port.",
+  not_lan: "Use an IP address inside this LAN.",
   reserved_key_ref: "@pair is kept for the pair passphrase. Use another name.",
 };
 
@@ -139,8 +168,8 @@ const PROBLEM_JA: Record<string, string> = {
   bad_port: "ポートは 1〜65535 の数にしてください。",
   secret_in_url: "キーは宛先に書かず、キーの欄に入れてください。",
   no_such_output: "この id の配信先がありません。",
-  bad_peer: "192.168.10.20:47100 のように、IP アドレスとポートで書いてください。",
-  not_lan: "192.168.10.20:47100 のように、LAN の中のアドレスにしてください。",
+  bad_peer: "「アドレス:ポート」の形で書いてください。",
+  not_lan: "LAN の中の IP アドレスにしてください。",
   reserved_key_ref: "@pair は二重化の合言葉に使う名前です。ほかの名前にしてください。",
 };
 
@@ -162,8 +191,8 @@ const KEY_PROBLEM_JA: Record<string, string> = {
   store_failed: "鍵の保管場所が失敗しました。",
 };
 
-const NOT_IDLE_EN = "The venue can be changed only when Livecarrier is not sending and the sender answers.";
-const NOT_IDLE_JA = "現場を変えられるのは、送っていなくて、送出役が応答するときだけです。";
+const NOT_IDLE_EN = "The venue can be changed only when Livecarrier is not sending or standing by, and the sender answers.";
+const NOT_IDLE_JA = "現場を変えられるのは、送っていなくて待機もしておらず、送出役が応答するときだけです。";
 
 const EN: EditWords = {
   openTitle: "Open a venue file",
@@ -171,6 +200,10 @@ const EN: EditWords = {
   openButton: "Open a venue file",
   newButton: "Make a new one",
   keysNote: "Keys stay in this PC's keychain. A saved venue file never contains them unless you choose to include them.",
+  licenses: "Licenses",
+  licensesBack: "Back",
+  licensesLoading: "Loading the licenses.",
+  licensesFailed: "The licenses could not be read.",
   noInputYet: "No input yet",
   newVenueName: "New venue",
   opened: (r) => {
@@ -365,6 +398,28 @@ const EN: EditWords = {
   watchCannot: (label) => `${label} (not used, or no return address)`,
   watchCannotNote: "Not used or no return address. The return shows Not set.",
   monitorNote: "These settings change only what is watched. What is sent stays the same.",
+  pair: "Pair",
+  pairOff: "Not used",
+  pairUse: "Pair with another PC",
+  pairUseOn: "Use",
+  pairUseOff: "Don't use",
+  thisPc: "This PC",
+  roleMain: "Main",
+  roleStandby: "Standby backup",
+  roleHot: "Always-on backup",
+  roleStandbyShort: "Standby",
+  roleHotShort: "Always-on",
+  peer: "Other PC (address:port)",
+  pairPort: "Listen on port",
+  lostAfter: "Take over when unseen for",
+  failingAfter: "Take over when failing for",
+  withoutReturn: "When the return cannot tell",
+  withoutReturnTakeOver: "Take over",
+  withoutReturnStay: "Wait for a person",
+  passphrase: "Passphrase",
+  passphraseRejected: "Use 12 characters or more, with no spaces.",
+  pairNote: "Put the same passphrase on both PCs. The two PCs send notices to each other on the LAN only.",
+  pairOffNote: "Turning this off also deletes the saved passphrase.",
 };
 
 const JA: EditWords = {
@@ -373,6 +428,10 @@ const JA: EditWords = {
   openButton: "現場ファイルを開く",
   newButton: "新しく作る",
   keysNote: "キーはこのPCの鍵の保管場所に置きます。保存した現場ファイルには含めると選んだときのほかは入りません。",
+  licenses: "ライセンス",
+  licensesBack: "戻る",
+  licensesLoading: "ライセンスを読み込んでいます。",
+  licensesFailed: "ライセンスを読み込めませんでした。",
   noInputYet: "まだ入力がありません",
   newVenueName: "新しい現場",
   opened: (r) => {
@@ -567,6 +626,28 @@ const JA: EditWords = {
   watchCannot: (label) => `${label}（使わない、または戻りのURLがない）`,
   watchCannotNote: "使わないか戻りのURLがないので、戻りは「未設定」と出ます。",
   monitorNote: "ここで変わるのは監視だけです。送る中身は変わりません。",
+  pair: "二重化",
+  pairOff: "使わない",
+  pairUse: "もう1台の PC と組む",
+  pairUseOn: "使う",
+  pairUseOff: "使わない",
+  thisPc: "この PC",
+  roleMain: "メイン",
+  roleStandby: "待機のバックアップ",
+  roleHot: "常時送出のバックアップ",
+  roleStandbyShort: "待機",
+  roleHotShort: "常時送出",
+  peer: "相手の PC（アドレス:ポート）",
+  pairPort: "受け取るポート",
+  lostAfter: "見えなくなってから引き継ぐまで",
+  failingAfter: "送れない状態から引き継ぐまで",
+  withoutReturn: "戻りの映像で確かめられないとき",
+  withoutReturnTakeOver: "引き継ぐ",
+  withoutReturnStay: "人が始める",
+  passphrase: "合言葉",
+  passphraseRejected: "12 文字以上で、空白を入れずに書いてください。",
+  pairNote: "両方の PC に同じ合言葉を入れます。2台は LAN の中だけで知らせを送り合います。",
+  pairOffNote: "使わないにすると、保存した合言葉も消します。",
 };
 
 export const EDIT_WORDS: Record<Lang, EditWords> = { en: EN, ja: JA };

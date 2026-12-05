@@ -218,7 +218,8 @@ impl Engine {
                 fallback,
                 devices,
                 outputs,
-            } => match self.standby(profile, encoder, fallback, devices, outputs) {
+                took_over,
+            } => match self.standby(profile, encoder, fallback, devices, outputs, took_over) {
                 Ok(()) => Response::StandingBy {},
                 Err(reason) => {
                     log(format_args!("did not stand by: {reason:?}"));
@@ -309,6 +310,7 @@ impl Engine {
         fallback: Option<VideoEncoder>,
         devices: Option<Picked>,
         wanted: Vec<String>,
+        took_over: Option<pairing::TakeOver>,
     ) -> Result<(), Refusal> {
         if self.running.is_some() || self.pair.is_some() {
             return Err(Refusal::AlreadySending);
@@ -319,7 +321,12 @@ impl Engine {
         }
         // 現場ファイルを読むときに、待機のバックアップには `pair` があることを確かめている
         let pair = p.profile.pair.clone().ok_or(Refusal::NotStandby)?;
-        let link = self.open_link(&p.profile.name, &pair, p.profile.role)?;
+        let mut link = self.open_link(&p.profile.name, &pair, p.profile.role)?;
+        if let Some(t) = took_over {
+            // 前の送出役が引き継いでいた：引き継いだまま、すぐに始める
+            log("resuming a takeover after the sender restarted");
+            link.watch.resume(t);
+        }
         let mut session = p.session;
         session.outputs = p.wanted;
         log(format_args!("standing by for {}", session.profile_name));
@@ -838,7 +845,7 @@ impl Engine {
             .filter(|(at, _)| now.saturating_sub(*at) <= RETURN_SEEN_FRESH)
             .map_or(ReturnSeen::Unknown, |(_, r)| r);
         if p.standby.is_some() {
-            if let Some(t) = p.link.watch.tick(now_ms, ret) {
+            if let Some(t) = p.link.watch.tick_at(now_ms, self.wall_ms(now), ret) {
                 log(format_args!(
                     "pair: taking over ({:?}, return {:?})",
                     t.why, t.return_seen
@@ -902,6 +909,7 @@ impl Engine {
             standby: p.standby.clone(),
             view: p.link.watch.view(now_ms),
             peer_took_over: p.link.watch.peer_took_over(),
+            peer_silent_sec: p.link.watch.silent_sec(now_ms),
             return_seen: p
                 .return_seen
                 .filter(|(at, _)| now.saturating_sub(*at) <= RETURN_SEEN_FRESH)

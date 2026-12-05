@@ -3,6 +3,7 @@ import {
   appInfo,
   EDIT_API,
   monitorImage,
+  notices,
   monitorView,
   newVenue,
   openVenue,
@@ -12,6 +13,9 @@ import {
   returnView,
   screen,
   startAll,
+  standby,
+  stopStandby,
+  handBack,
   startOutput,
   stopOutput,
   venue,
@@ -29,6 +33,7 @@ import { RECORD_WORDS } from "./recordText";
 import { langOfThisPc, WORDS } from "./text";
 import { Board, type Handlers, type Opening } from "./view/Board";
 import { Editor } from "./view/Editor";
+import { Licenses } from "./view/Licenses";
 import { Record } from "./view/Record";
 import { Stage } from "./view/Stage";
 
@@ -121,6 +126,7 @@ export function App() {
   const ew = EDIT_WORDS[lang];
   const rw = RECORD_WORDS[lang];
   const [recording, setRecording] = useState(false);
+  const [readingLicenses, setReadingLicenses] = useState(false);
   const [s, setS] = useState<Screen | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -194,11 +200,15 @@ export function App() {
 
   const on: Handlers = {
     startAll: () => run(startAll),
+    standby: () => run(standby),
+    stopStandby: () => run(stopStandby),
+    handBack: () => run(handBack),
     locked: () => setNotice(words.lockedNote),
     start: (id) => run(() => startOutput(id)),
     stop: (id) => run(() => stopOutput(id)),
     edit: () => void startEditing(),
     record: () => setRecording(true),
+    licenses: () => setReadingLicenses(true),
     acknowledge: () => void acknowledgeAlarm().catch((error: unknown) => console.error("acknowledge:", error)),
     open: () => {
       setOpening(null);
@@ -250,6 +260,7 @@ export function App() {
             words={words}
             ew={ew}
             api={EDIT_API}
+            onLicenses={() => setReadingLicenses(true)}
             onDone={(left) => {
               setEditing(null);
               setNotice(left ? ew.notUsedYet : null);
@@ -257,6 +268,12 @@ export function App() {
           />
         ) : (
           <Board s={s} lang={lang} words={words} ew={ew} notice={notice ?? (soundBlocked ? words.alarmSoundBlocked : null)} opening={opening} on={on} recordLabel={rw.open} picture={picture} returnPicture={returnPicture} />
+        )}
+        {/* 編集の上に重ねて出す（編集を閉じると、打ちかけの中身が渡らないため） */}
+        {readingLicenses && (
+          <div className="absolute inset-0 bg-panel">
+            <Licenses lang={lang} ew={ew} venue={s.venue} small={words.topSmall(s.top)} load={notices} onBack={() => setReadingLicenses(false)} />
+          </div>
         )}
       </Stage>
     </main>
