@@ -32,9 +32,9 @@ CASES = [("clockwise", (720, 1280)), ("counterclockwise", (720, 1280)), ("none",
 
 
 class Run(e2e.Run):
-    def received_size(self, since_start: int) -> tuple[int, int] | None:
-        """`since_start` 回目より後に立て直した受け手の記録から、読んだ映像の大きさ。"""
-        for n in range(self.receiver.starts, since_start, -1):
+    def received_size(self, first: int) -> tuple[int, int] | None:
+        """`first` 回目から後に立てた受け手の記録から、読んだ映像の大きさ（新しい記録から見る）。"""
+        for n in range(self.receiver.starts, first - 1, -1):
             log = self.out / f"receiver-{n}.log"
             if not log.exists():
                 continue
@@ -50,6 +50,7 @@ class Run(e2e.Run):
         if pids_of(self.ffmpeg) or guards_of(self.sender):
             raise Failed("FFmpeg from an earlier run is still running")
         self.receiver = Receiver(Path(self.a.receiver_ffmpeg), self.out, self.t0)
+        self.done_starts = 0
         for i, (rotate, want) in enumerate(CASES, start=1):
             self.one(i, rotate, want)
 
@@ -58,18 +59,23 @@ class Run(e2e.Run):
         video = {**e2e.PROFILE["video"], "rotate": rotate}
         profile.write_text(json.dumps({**e2e.PROFILE, "video": video}, ensure_ascii=False, indent=2),
                            encoding="utf-8")
-        starts = self.receiver.starts
+        # 受け手が次のつながりを待っている（前の送り手の記録を読まない）
+        if not self.wait_for(lambda: self.receiver.starts > self.done_starts, 30):
+            raise Failed("the receiver did not start listening again")
+        first = self.receiver.starts
         t = self.now()
         w = Standin(Path(self.a.standin), self.sender, self.out, len(self.standins) + 1, self.t0,
                     (profile, e2e.ENCODER[self.a.target]))
         self.standins.append(w)
         sending = self.wait_for(lambda: any(e2e.SENDING.search(x) for x in w.since(t)), 60)
         arriving = self.wait_for(lambda: self.receiver.count_since(self.now() - 2) > 0, 30)
-        size = self.wait_for(lambda: self.received_size(starts), 15)
+        size = self.wait_for(lambda: self.received_size(first), 15)
         self.step(f"{i} {rotate}: the destination receives {want[0]}x{want[1]}",
                   bool(sending and arriving) and size == want,
                   received=f"{size[0]}x{size[1]}" if size else None, seconds=round(self.now() - t, 1))
-        # 片付け：窓の代わりと送出役を止め、FFmpeg が残らないことを確かめる
+        # 片付け：窓の代わりと送出役を止め、FFmpeg が残らないことを確かめる。
+        # 送り手が切れると、受け手はいまの回より後に立て直す
+        self.done_starts = self.receiver.starts
         w.kill()
         pid = self.last_pid(w, e2e.CONNECTED)
         before = pids_of(self.ffmpeg) + guards_of(self.sender)
