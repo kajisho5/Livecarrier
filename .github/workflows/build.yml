@@ -24,7 +24,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # 手で動かした長時間の連続（#38）は、main に入ったときの実行と分ける（互いに止め合わない）
+  group: build-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}
   cancel-in-progress: true
 
 jobs:
