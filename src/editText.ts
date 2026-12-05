@@ -67,6 +67,22 @@ export type EditWords = {
   notUsedYet: string;
   /** 編集の右上。直した中身は、そのたびに現場ファイルへ保存する（#47）。 */
   savesAsYouType: string;
+  // 監視の設定（#16、設計書 8.4）
+  monitor: string;
+  silenceAfter: string;
+  freezeAfter: string;
+  blackAfter: string;
+  audioTarget: string;
+  audioTargetNote: string;
+  alarmSound: string;
+  alarmOn: string;
+  alarmOff: string;
+  watchOutput: string;
+  watchFirst: string;
+  watchFirstShort: string;
+  watchCannot(label: string): string;
+  watchCannotNote: string;
+  monitorNote: string;
 };
 
 /** 同梱の FFmpeg を使えない理由（中核の `Refusal` のうち FFmpeg のもの）。 */
@@ -100,6 +116,7 @@ const PROBLEM_EN: Record<string, string> = {
   port_required: "Add a port, like srt://host:9000.",
   bad_port: "The port must be 1 to 65535.",
   secret_in_url: "Put the key in the Key field, not in the address.",
+  no_such_output: "No destination has this id.",
 };
 
 const PROBLEM_JA: Record<string, string> = {
@@ -120,6 +137,7 @@ const PROBLEM_JA: Record<string, string> = {
   port_required: "srt://host:9000 のようにポートの番号を付けてください。",
   bad_port: "ポートは 1〜65535 の数にしてください。",
   secret_in_url: "キーは宛先に書かず、キーの欄に入れてください。",
+  no_such_output: "この id の配信先がありません。",
 };
 
 const KEY_PROBLEM_EN: Record<string, string> = {
@@ -297,7 +315,7 @@ const EN: EditWords = {
       case "not_json":
         return `This is not a venue file. It cannot be read as JSON (line ${String(k.line)}).`;
       case "wrong_type":
-        return k.expected === "integer" ? "Enter a whole number." : k.expected === "string" ? "Enter text." : "Wrong kind of value.";
+        return k.expected === "integer" ? "Enter a whole number." : k.expected === "string" ? "Enter text." : k.expected === "number" ? "Enter a number." : "Wrong kind of value.";
       case "scheme_mismatch":
         return `Start the address with ${String(k.expected)}://.`;
       default:
@@ -328,6 +346,21 @@ const EN: EditWords = {
   },
   notUsedYet: "Some changes had problems and were not used.",
   savesAsYouType: "Changes save as you type",
+  monitor: "Monitoring",
+  silenceAfter: "Silent after",
+  freezeAfter: "Frozen after",
+  blackAfter: "Black after",
+  audioTarget: "Loudness target",
+  audioTargetNote: "The loudness target is not used for any check yet.",
+  alarmSound: "Alarm sound",
+  alarmOn: "On",
+  alarmOff: "Off",
+  watchOutput: "Watch the return of",
+  watchFirst: "First destination with a return address",
+  watchFirstShort: "First return address",
+  watchCannot: (label) => `${label} (not used, or no return address)`,
+  watchCannotNote: "Not used or no return address. The return shows Not set.",
+  monitorNote: "These settings change only what is watched. What is sent stays the same.",
 };
 
 const JA: EditWords = {
@@ -484,7 +517,7 @@ const JA: EditWords = {
       case "not_json":
         return `現場ファイルではありません。JSON として読めません（${String(k.line)} 行目）。`;
       case "wrong_type":
-        return k.expected === "integer" ? "整数で入れてください。" : k.expected === "string" ? "文字で入れてください。" : "値の種類が違います。";
+        return k.expected === "integer" ? "整数で入れてください。" : k.expected === "string" ? "文字で入れてください。" : k.expected === "number" ? "数で入れてください。" : "値の種類が違います。";
       case "scheme_mismatch":
         return `宛先は ${String(k.expected)}:// で始めてください。`;
       default:
@@ -515,6 +548,21 @@ const JA: EditWords = {
   },
   notUsedYet: "問題のあった変更は使っていません。",
   savesAsYouType: "直すとすぐ保存します",
+  monitor: "監視",
+  silenceAfter: "無音と判定するまで",
+  freezeAfter: "静止と判定するまで",
+  blackAfter: "真っ黒と判定するまで",
+  audioTarget: "音量の目標",
+  audioTargetNote: "音量の目標はまだどの判定にも使っていません。",
+  alarmSound: "警報音",
+  alarmOn: "鳴らす",
+  alarmOff: "鳴らさない",
+  watchOutput: "戻りを見る配信先",
+  watchFirst: "戻りのURLがある最初の配信先",
+  watchFirstShort: "最初の戻りのURL",
+  watchCannot: (label) => `${label}（使わない、または戻りのURLがない）`,
+  watchCannotNote: "使わないか戻りのURLがないので、戻りは「未設定」と出ます。",
+  monitorNote: "ここで変わるのは監視だけです。送る中身は変わりません。",
 };
 
 export const EDIT_WORDS: Record<Lang, EditWords> = { en: EN, ja: JA };

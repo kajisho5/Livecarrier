@@ -223,7 +223,17 @@ export type VenueFile = {
   video: { width: number; height: number; fps: string; bitrate_kbps: number | string; keyframe_sec: number | string; rotate?: Rotate };
   audio: { bitrate_kbps: number | string; sample_rate: number | string; channels: number | string };
   outputs: VenueOutput[];
-  monitor: Record<string, unknown>;
+  monitor: VenueMonitor;
+};
+
+/** 監視の設定（#16、設計書 8.4）。`watch` は戻りを見る配信先の id（なければ戻りの URL がある最初の配信先）。 */
+export type VenueMonitor = {
+  silence_sec: number | string;
+  freeze_sec: number | string;
+  black_sec: number | string;
+  audio_target_lufs: number | string;
+  alarm_sound: boolean;
+  watch?: string | null;
 };
 
 export type VenueOutput = {

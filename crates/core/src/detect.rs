@@ -312,7 +312,7 @@ impl Detector {
     }
 }
 
-/// 戻りを見る配信先：「使う」配信先のうち、戻りの URL がある最初のもの（画面の「戻り」の見出しと同じ）。
+/// 戻りを見る配信先（画面の「戻り」の見出しと同じ）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub url: String,
@@ -320,14 +320,21 @@ pub struct Target {
     pub settings: Settings,
 }
 
-/// 戻りを見る配信先。どの配信先にも戻りの URL がなければ `None`（画面は「未設定」）。
+/// 戻りを見る配信先。
+/// - `monitor.watch` があれば、その配信先。使わない配信先か、戻りの URL がなければ `None`（ほかの配信先に替えない）
+/// - なければ、「使う」配信先のうち戻りの URL がある最初のもの。どれにもなければ `None`
+///
+/// `None` のとき、画面は「未設定」と出す。
 pub fn target(p: &Profile) -> Option<Target> {
-    enabled_outputs(p).into_iter().find_map(|o| {
-        o.return_url.as_ref().map(|url| Target {
-            url: url.clone(),
-            label: o.label.clone(),
-            settings: Settings::from(&p.monitor),
-        })
+    let outputs = enabled_outputs(p);
+    let chosen = match &p.monitor.watch {
+        Some(id) => outputs.into_iter().find(|o| &o.id == id)?,
+        None => outputs.into_iter().find(|o| o.return_url.is_some())?,
+    };
+    chosen.return_url.as_ref().map(|url| Target {
+        url: url.clone(),
+        label: chosen.label.clone(),
+        settings: Settings::from(&p.monitor),
     })
 }
 
@@ -698,5 +705,22 @@ mod tests {
             target(&p).map(|t| t.url),
             Some("srt://return.example.invalid:9000".into())
         );
+    }
+
+    /// 見る配信先を選んだら、その配信先だけを見る。見られないときはほかに替えない（#16）。
+    #[test]
+    fn a_chosen_output_is_watched_and_never_swapped_for_another() {
+        let mut p = crate::profile::read(PROFILE).expect("the sample profile is valid");
+        p.outputs[1].return_url = Some("https://cdn.example.invalid/live/b.m3u8".into());
+        p.outputs[2].return_url = Some("srt://return.example.invalid:9000".into());
+        p.monitor.watch = Some("c".into());
+        assert_eq!(target(&p).map(|t| t.label), Some("Demo Stream".into()));
+        // 選んだ配信先に戻りの URL がない
+        p.monitor.watch = Some("a".into());
+        assert_eq!(target(&p), None);
+        // 選んだ配信先を使わない
+        p.monitor.watch = Some("c".into());
+        p.outputs[2].enabled = false;
+        assert_eq!(target(&p), None);
     }
 }

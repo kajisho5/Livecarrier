@@ -501,6 +501,7 @@ mod tests {
                 black_sec: 10,
                 audio_target_lufs: -24.0,
                 alarm_sound: true,
+                watch: None,
             },
         }
     }

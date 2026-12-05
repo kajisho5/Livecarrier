@@ -1,8 +1,8 @@
-// 現場の編集（見本 L10・L6）。ロックを外すと入る。1200×760 の図として描く。
+// 現場の編集（見本 L10・L6。監視の設定は #16 で足した欄）。ロックを外すと入る。1200×760 の図として描く。
 // 直した中身は、少し待ってからアプリに渡す。使えるかは中核が決め、使えない点は欄の下に出す（画面では判断しない）。
 // 名前は打ち終えたときに渡す（名前を変えると配信キーを新しい名前の下へ移すため、打っている途中の名前では移さない）。
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EditApi, EditError, InputEdit, KeyAnswer, Problem, Rotate, Screen, VenueFile, VenueOutput } from "../backend";
+import type { EditApi, EditError, InputEdit, KeyAnswer, Problem, Rotate, Screen, VenueFile, VenueMonitor, VenueOutput } from "../backend";
 import type { EditWords } from "../editText";
 import type { Lang, Words } from "../text";
 import { STAGE_H, STAGE_W, TopBar } from "./Board";
@@ -12,7 +12,8 @@ import { LockButton, PillButton } from "./parts";
 /** 入力の向きの選び方（#40）。 */
 const ROTATES: readonly Rotate[] = ["none", "clockwise", "counterclockwise"];
 
-export type Pane = { kind: "input" } | { kind: "output"; id: string };
+/** 左の一覧の項目。監視の設定（#16）は配信先のあと、一覧の最後に置く。 */
+export type Pane = { kind: "input" } | { kind: "output"; id: string } | { kind: "monitor" };
 
 // 見本から測った位置
 const LIST_X = 28;
@@ -145,12 +146,18 @@ export function Editor({
       sub: ew.slot[o.slot],
       trouble: hasProblem([`outputs[${i}]`]),
     })),
+    {
+      pane: { kind: "monitor" },
+      title: ew.monitor,
+      sub: watchedLabel(),
+      trouble: hasProblem(["monitor"]),
+    },
   ];
-  const selected = items.findIndex((it) =>
-    pane.kind === "input" ? it.pane.kind === "input" : it.pane.kind === "output" && it.pane.id === pane.id,
-  );
+  const paneKey = (p: Pane) => (p.kind === "output" ? `output:${p.id}` : p.kind);
   const shownOutput = pane.kind === "output" ? draft.outputs[outputIndex(pane.id)] : undefined;
-  const current = shownOutput === undefined ? 0 : Math.max(0, selected);
+  // 開いていた配信先を消したときは入力に戻る
+  const shownPane: Pane = pane.kind === "output" && shownOutput === undefined ? { kind: "input" } : pane;
+  const current = Math.max(0, items.findIndex((it) => paneKey(it.pane) === paneKey(shownPane)));
 
   // どの欄にも出さない使えない点（役割、監視の設定、配信先の id など）
   const fieldPaths = new Set([
@@ -169,6 +176,7 @@ export function Editor({
     "audio.sample_rate",
     "audio.channels",
     ...draft.outputs.flatMap((_, i) => ["label", "slot", "protocol", "url", "return_url"].map((f) => `outputs[${i}].${f}`)),
+    ...["silence_sec", "freeze_sec", "black_sec", "audio_target_lufs", "alarm_sound", "watch"].map((f) => `monitor.${f}`),
   ]);
   const elsewhere = problems.filter((p) => !fieldPaths.has(p.path));
 
@@ -200,7 +208,7 @@ export function Editor({
             const on = i === current;
             return (
               <button
-                key={it.pane.kind === "input" ? "input" : it.pane.id}
+                key={paneKey(it.pane)}
                 type="button"
                 aria-current={on}
                 onClick={() => setPane(it.pane)}
@@ -247,7 +255,11 @@ export function Editor({
       {/* 問題が多いときは欄ごとに縦に流す（見本の 760 の高さに収まらない最悪の場合のため） */}
       <div className="absolute overflow-y-auto" style={{ left: PANE_X, top: 96, width: PANE_W, bottom: 16 }}>
         {/* 部品の型として描かず、関数として呼ぶ（描くたびに作り直して、打っている欄から離れないように） */}
-        {shownOutput === undefined ? inputPane() : outputPane(shownOutput, outputIndex(shownOutput.id))}
+        {shownOutput !== undefined
+          ? outputPane(shownOutput, outputIndex(shownOutput.id))
+          : shownPane.kind === "monitor"
+            ? monitorPane()
+            : inputPane()}
         {elsewhere.length > 0 && (
           <div className="mt-3 text-[13px] leading-[19px] text-amber">
             <p className="m-0">{ew.problemsElsewhere}</p>
@@ -502,13 +514,108 @@ export function Editor({
     );
   }
 
+  /** 一覧の監視の項目の下に出す、戻りを見る配信先。 */
+  function watchedLabel(): string {
+    const id = draft.monitor.watch;
+    if (id === undefined || id === null) return ew.watchFirstShort;
+    const o = draft.outputs.find((x) => x.id === id);
+    return o === undefined ? id : o.label === "" ? ew.newDestination : o.label;
+  }
+
+  function monitorPane() {
+    const m = draft.monitor;
+    const set = (patch: Partial<VenueMonitor>, now = false) => change({ ...latest.current, monitor: { ...latest.current.monitor, ...patch } }, now);
+    const watch = m.watch ?? null;
+    const chosen = watch === null ? undefined : draft.outputs.find((o) => o.id === watch);
+    // 選べるのは、使う配信先で戻りのURLがあるもの。選んである配信先が選べなくなっていても、黙って替えずにそのまま出す
+    const options: Option[] = [
+      { value: "", label: ew.watchFirst },
+      ...draft.outputs
+        .filter((o) => watchable(o) || o.id === watch)
+        .map((o) => {
+          const label = o.label === "" ? ew.newDestination : o.label;
+          return { value: o.id, label: watchable(o) ? label : ew.watchCannot(label) };
+        }),
+    ];
+    if (watch !== null && chosen === undefined) options.push({ value: watch, label: ew.watchCannot(watch) });
+    return (
+      <>
+        <PaneTitle title={ew.monitor} note={ew.savesAsYouType} />
+        <div className="grid grid-cols-3 gap-x-5">
+          <NumberField
+            label={ew.silenceAfter}
+            value={m.silence_sec}
+            unit={ew.seconds}
+            lang={lang}
+            problem={problemAt("monitor.silence_sec")}
+            onChange={(n) => set({ silence_sec: n })}
+          />
+          <NumberField
+            label={ew.freezeAfter}
+            value={m.freeze_sec}
+            unit={ew.seconds}
+            lang={lang}
+            problem={problemAt("monitor.freeze_sec")}
+            onChange={(n) => set({ freeze_sec: n })}
+          />
+          <NumberField
+            label={ew.blackAfter}
+            value={m.black_sec}
+            unit={ew.seconds}
+            lang={lang}
+            problem={problemAt("monitor.black_sec")}
+            onChange={(n) => set({ black_sec: n })}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-x-5">
+          <SelectField
+            label={ew.watchOutput}
+            value={watch ?? ""}
+            options={options}
+            problem={problemAt("monitor.watch") ?? (watch !== null && (chosen === undefined || !watchable(chosen)) ? ew.watchCannotNote : null)}
+            onChange={(v) => set({ watch: v === "" ? null : v }, true)}
+          />
+          <Segmented
+            label={ew.alarmSound}
+            value={m.alarm_sound ? "on" : "off"}
+            options={[
+              { value: "on", label: ew.alarmOn },
+              { value: "off", label: ew.alarmOff },
+            ]}
+            problem={problemAt("monitor.alarm_sound")}
+            onChange={(v) => set({ alarm_sound: v === "on" }, true)}
+          />
+          <NumberField
+            label={ew.audioTarget}
+            value={m.audio_target_lufs}
+            unit="LUFS"
+            lang={lang}
+            decimal
+            problem={problemAt("monitor.audio_target_lufs")}
+            onChange={(n) => set({ audio_target_lufs: n })}
+          />
+        </div>
+        <p className="m-0 -mt-2 text-[13px] leading-[18px] text-mute">{ew.audioTargetNote}</p>
+        <p className="m-0 mt-[22px] text-[13px] leading-[18px] text-mute">{ew.monitorNote}</p>
+      </>
+    );
+  }
+
   function removeOutput(o: VenueOutput) {
     // まだアプリに渡していない配信先のキーは、ここで消す（渡したものはアプリが消す）
     const known = applied.outputs.some((x) => x.key_ref === o.key_ref);
     setPane({ kind: "input" });
-    change({ ...latest.current, outputs: latest.current.outputs.filter((x) => x.id !== o.id) }, true);
+    const cur = latest.current;
+    // 戻りを見る配信先に選んでいたら、選ぶ前（戻りのURLがある最初の配信先）に戻す。ない配信先を選んだままでは現場ファイルが使えないため
+    const monitor = cur.monitor.watch === o.id ? { ...cur.monitor, watch: null } : cur.monitor;
+    change({ ...cur, outputs: cur.outputs.filter((x) => x.id !== o.id), monitor }, true);
     if (!known) void api.deleteKey(applied.name, o.key_ref).catch(() => undefined);
   }
+}
+
+/** 戻りを見る配信先として選べるか（使う配信先で、戻りのURLがある）。 */
+function watchable(o: VenueOutput): boolean {
+  return o.enabled && o.return_url !== null;
 }
 
 function PaneTitle({ title, note }: { title: string; note: string }) {
