@@ -223,6 +223,38 @@ mod tests {
     }
 
     #[test]
+    fn the_trial_is_long_enough_when_progress_comes_slowly() {
+        // GitHub Actions の macOS（ソフトウェアの VideoToolbox、1080p 59.94、9000 kbps）で、進み具合は
+        // 0.6〜0.65 秒ごとに届き、最初は 0.65 秒、終わりは試す秒数より 0.3〜0.5 秒早かった（`-re` の一気読み）。
+        // 7 秒では比べるあいだが 2.985 秒になり「分からない」になった。試す秒数は、0.65 秒ごとで、最初が 0.65 秒のときでも比べられる長さにする
+        let every_ms = 650;
+        let end_ms = u64::from(crate::args::TRIAL_SECONDS) * 1000 - 500;
+        let fpm = 60000.0 / 1001.0 / 1000.0;
+        let mut s: Vec<Sample> = (1..)
+            .map(|i| i * every_ms)
+            .take_while(|&at| at < end_ms)
+            .map(|at_ms| Sample {
+                at_ms,
+                block: Block {
+                    frame: Some((fpm * at_ms as f64) as u64),
+                    dup_frames: Some(0),
+                    mark: Mark::Continue,
+                    ..Block::default()
+                },
+            })
+            .collect();
+        s.push(Sample {
+            at_ms: end_ms,
+            block: Block {
+                frame: Some((fpm * end_ms as f64) as u64),
+                mark: Mark::End,
+                ..Block::default()
+            },
+        });
+        assert!(matches!(judge(&s, true, 60000, 1001), Outcome::Kept { .. }));
+    }
+
+    #[test]
     fn a_pc_that_keeps_up_passes() {
         // 59.94 コマで 7 秒
         let s = run(500, 14, 60000.0 / 1001.0 / 1000.0);
