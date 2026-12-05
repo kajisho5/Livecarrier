@@ -15,6 +15,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/ffmpeg/sha256.sh"
 
 out="${1:?置くフォルダを指定してください}"
+# 下で別のフォルダへ移ってから書くので、絶対パスにしておく
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
 row="$(grep -E '^\| 長く置く場所 \|' "$root/ffmpeg/PINNED.md")"
 tag="$(printf '%s' "$row" | grep -oE 'ffmpeg-[0-9][0-9.]*[0-9]' | head -1)"
 base="$(printf '%s' "$row" | grep -oE 'https://github\.com/[^/ ]+/[^/ ]+/releases/tag/' | head -1)"
@@ -23,7 +26,6 @@ dl="${base%tag/}download/$tag"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$out"
 
 get() { curl -fsSL --retry 3 -o "$work/$1" "$dl/$1"; }
 get SHA256SUMS.txt
