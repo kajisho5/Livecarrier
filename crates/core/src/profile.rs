@@ -3,7 +3,7 @@
 //! - 読むときは、だめな点を最初の1つで止めずにすべて集め、「どの項目が、なぜだめか」の一覧で返す。
 //! - 足りない項目を既定値で埋めない。知らない項目があるファイルも読まない（書き直すと消えてしまい、同じ意味にならないため）。
 //! - 配信キーは型に持たない。`key_ref` の名前だけを持つ。キーを書けそうな項目や URL は拒否する。
-//! - 二重化（`pair`）の中身は #17 で決めた（[`read_pair`]）。LAN で送り合う作り（#18）ができるまでは、`pair` があるファイルを拒否する。
+//! - 二重化（`pair`）の中身は #17 で決めた。`role` が `backup-standby` なら `pair` が要る（#18）。
 //!
 //! 理由の一覧には、ファイルに書かれた値を入れない。URL にキーが紛れていても、エラー文から漏れないようにするため。
 
@@ -24,6 +24,9 @@ pub struct Profile {
     pub audio: Audio,
     pub outputs: Vec<Output>,
     pub monitor: Monitor,
+    /// PC2台の二重化（7.6）。使わない現場では書かない。待機のバックアップには要る。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pair: Option<Pair>,
 }
 
 /// この PC の役割（設計書 6章・7.6）。二重化の知らせ（[`crate::pair::Notice`]）にも書く。
@@ -332,8 +335,6 @@ pub enum ProblemKind {
     Unknown,
     /// 配信キーや合言葉を書けそうな項目。現場ファイルには書かない。
     SecretNotAllowed,
-    /// 二重化の項目。中身は #17 で決めるまで読めない。
-    PairNotYet,
     /// 値の種類が違う。
     WrongType { expected: Expected },
     /// 空の文字列。
@@ -350,6 +351,8 @@ pub enum ProblemKind {
     DuplicateId,
     /// どの配信先の `id` でもない（`monitor.watch`）。
     NoSuchOutput,
+    /// 二重化の合言葉の名前（`@pair`）と同じ `key_ref`（#18）。
+    ReservedKeyRef,
     /// URL の形になっていない。
     BadUrl,
     /// URL の頭が `protocol` と食い違う。
@@ -405,10 +408,7 @@ pub fn read(text: &str) -> Result<Profile, Vec<Problem>> {
     }
 }
 
-/// 二重化の項目（`pair` の中身）だけを読む（#17）。
-///
-/// [`read`] は、LAN で知らせを送り合う作り（#18）ができるまで `pair` のあるファイルを読まない。
-/// 二重化が動かないのに、動くように見せないため。この関数は `pair` の中身の決まりを確かめるためのもの。
+/// 二重化の項目（`pair` の中身）だけを読む（#17）。理由の場所は `pair.` から始まる。
 pub fn read_pair(text: &str) -> Result<Pair, Vec<Problem>> {
     let json: Json = match serde_json::from_str(text) {
         Ok(json) => json,
@@ -589,9 +589,7 @@ impl Reader {
                 continue;
             }
             if !known.contains(&k.as_str()) {
-                let kind = if path.is_empty() && k == "pair" {
-                    ProblemKind::PairNotYet
-                } else if looks_secret(k) {
+                let kind = if looks_secret(k) {
                     ProblemKind::SecretNotAllowed
                 } else {
                     ProblemKind::Unknown
@@ -743,7 +741,7 @@ impl Reader {
             "",
             json,
             &[
-                "format", "name", "role", "input", "video", "audio", "outputs", "monitor",
+                "format", "name", "role", "input", "video", "audio", "outputs", "monitor", "pair",
             ],
         )?;
         let name = self.text(&f, "name");
@@ -763,6 +761,15 @@ impl Reader {
         let monitor = self
             .required(&f, "monitor")
             .and_then(|(p, v)| self.monitor(&p, v));
+        let pair = match f.get("pair") {
+            None => Some(None),
+            Some(v) => self.pair("pair", v).map(Some),
+        };
+        // 待機のバックアップは相手がいないと動けない（引き継ぐ相手を知らない）
+        if role == Some(Role::BackupStandby) && pair == Some(None) {
+            self.problem("pair", ProblemKind::Missing);
+            return None;
+        }
         // 戻りを見る配信先は、書いてある配信先のどれか
         if let (
             Some(outputs),
@@ -784,6 +791,7 @@ impl Reader {
             audio: audio?,
             outputs: outputs?,
             monitor: monitor?,
+            pair: pair?,
         })
     }
 
@@ -930,7 +938,14 @@ impl Reader {
                 self.problem(join(path, "url"), kind);
             }
         }
-        let key_ref = self.text(&f, "key_ref");
+        let key_ref = self.text(&f, "key_ref").and_then(|k| {
+            if k == crate::pair::PASSPHRASE_REF {
+                self.problem(join(path, "key_ref"), ProblemKind::ReservedKeyRef);
+                None
+            } else {
+                Some(k)
+            }
+        });
         let enabled = self.boolean(&f, "enabled");
         let return_url = self.required(&f, "return_url").and_then(|(p, v)| match v {
             Json::Null => Some(None),

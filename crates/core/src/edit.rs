@@ -44,6 +44,7 @@ pub fn starter(name: &str) -> Profile {
             alarm_sound: true,
             watch: None,
         },
+        pair: None,
     }
 }
 

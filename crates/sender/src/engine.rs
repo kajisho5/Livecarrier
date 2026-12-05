@@ -6,19 +6,21 @@
 use crate::child::{self, Proc};
 use crate::hash::check_pinned;
 use crate::keys::KeySource;
+use crate::pair_link::Link;
 use crate::record::FfmpegLog;
 use livecarrier_core::args::{capture_with_monitor, forward, Os, VideoEncoder};
 use livecarrier_core::check::Picked;
 use livecarrier_core::congestion::{is_overrun, Congestion};
 use livecarrier_core::fallback::{Verdict, Watch};
 use livecarrier_core::ipc::{
-    Awake, CaptureView, DestinationView, OutView, Refusal, Request, Response, Session, Status,
-    PROTOCOL,
+    Awake, CaptureView, DestinationView, OutView, PairStatus, Refusal, Request, Response, Session,
+    Status, PROTOCOL,
 };
 use livecarrier_core::log::ffmpeg_log_line;
+use livecarrier_core::pair::{self as pairing, Heard, OutNotice, OutState, ReturnSeen};
 use livecarrier_core::pinned;
 use livecarrier_core::plan::enabled_outputs;
-use livecarrier_core::profile::{self, Output, Profile};
+use livecarrier_core::profile::{self, Output, Profile, Role};
 use livecarrier_core::progress::{classify_exit, encoder_failed, Block};
 use livecarrier_core::redact::{redact, CommandLine, StreamKey};
 use livecarrier_core::state::{Action, Capture, Destination, State};
@@ -31,6 +33,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// 取り込み・圧縮の処理の進み具合がこれより古ければ、実測を「分からない」にする（#14）。FFmpeg は 0.5 秒ごとに書く。
 const CAPTURE_SEEN_FRESH: Duration = Duration::from_secs(3);
+
+/// 窓から受け取った戻りの映像の様子がこれより古ければ「分からない」にする（#18）。窓は 0.25 秒ごとに送る。
+const RETURN_SEEN_FRESH: Duration = Duration::from_secs(3);
+
+/// 引き継いで始められなかったとき、始め直すまでの間（#18）。
+const TAKEOVER_RETRY: Duration = Duration::from_secs(2);
+
+/// 人が止めたときに、メインが相手へ送る「止めた」の知らせの数（#18）。1つが落ちても届くように。
+const FAREWELL_NOTICES: usize = 3;
 
 /// 送出役のなかの出来事。
 pub enum Event {
@@ -99,7 +110,34 @@ struct Running {
     awake: Option<crate::awake::Awake>,
 }
 
+/// 二重化（#18、設計書 7.6）。現場ファイルに `pair` があり、送出の最中か待機のあいだだけ持つ。
+struct PairState {
+    link: Link,
+    /// 現場ファイルの `pair`（メインへ戻したときに見張りを作り直すため）。
+    cfg: profile::Pair,
+    /// 待機のバックアップとして待っている中身。引き継いだあとも、メインへ戻すか人が止めるまで持つ。
+    standby: Option<Session>,
+    /// 窓から受け取った戻りの映像の様子と、受け取った時刻。
+    return_seen: Option<(Duration, ReturnSeen)>,
+    /// 引き継いで始めようとした最後の時刻。
+    last_try: Option<Duration>,
+}
+
+/// 始める前に確かめて作ったもの。待機のときは確かめるだけで捨てる。
+struct Prepared {
+    session: Session,
+    profile: Profile,
+    os: Os,
+    encoder: VideoEncoder,
+    capture_line: CommandLine,
+    monitor_port: u16,
+    dests: Vec<DestUnit>,
+    keys: Vec<StreamKey>,
+    wanted: Vec<String>,
+}
+
 pub struct Engine {
+    pair: Option<PairState>,
     started: Instant,
     started_wall: SystemTime,
     ffmpeg: PathBuf,
@@ -127,6 +165,7 @@ impl Engine {
     ) -> Self {
         Self {
             ffmpeg_log,
+            pair: None,
             started: Instant::now(),
             started_wall: SystemTime::now(),
             ffmpeg,
@@ -147,9 +186,10 @@ impl Engine {
         self.quitting && self.running.is_none()
     }
 
-    /// 送出の最中か（止め終わるまで）。
+    /// 送出の最中か（止め終わるまで）、または待機のバックアップとして待っているか（#18）。
+    /// 待っているあいだは、窓がなくても送出役を終えない（窓が落ちても引き継げるように）。
     pub fn busy(&self) -> bool {
-        self.running.is_some()
+        self.running.is_some() || self.pair.is_some()
     }
 
     pub fn handle(&mut self, request: Request) -> Response {
@@ -165,12 +205,36 @@ impl Engine {
                 fallback,
                 devices,
                 outputs,
-            } => match self.start(profile, encoder, fallback, devices, outputs) {
+            } => match self.start(profile, encoder, fallback, devices, outputs, false) {
                 Ok(()) => Response::Started {},
                 Err(reason) => {
                     log(format_args!("did not start: {reason:?}"));
                     Response::Refused { reason }
                 }
+            },
+            Request::Standby {
+                profile,
+                encoder,
+                fallback,
+                devices,
+                outputs,
+            } => match self.standby(profile, encoder, fallback, devices, outputs) {
+                Ok(()) => Response::StandingBy {},
+                Err(reason) => {
+                    log(format_args!("did not stand by: {reason:?}"));
+                    Response::Refused { reason }
+                }
+            },
+            Request::ReturnSeen { seen } => {
+                let now = self.now();
+                if let Some(p) = self.pair.as_mut() {
+                    p.return_seen = Some((now, seen));
+                }
+                Response::Noted {}
+            }
+            Request::HandBack {} => match self.hand_back() {
+                Ok(()) => Response::Stopping {},
+                Err(reason) => Response::Refused { reason },
             },
             Request::StartOutput { output_id } => match self.start_output(&output_id) {
                 Ok(()) => Response::Started {},
@@ -204,6 +268,7 @@ impl Engine {
         }
     }
 
+    /// 送出を始める。`takeover` は待機のバックアップが引き継ぐとき（二重化のつながりはもう開いている）。
     fn start(
         &mut self,
         profile_text: String,
@@ -211,10 +276,113 @@ impl Engine {
         fallback: Option<VideoEncoder>,
         devices: Option<Picked>,
         wanted: Vec<String>,
+        takeover: bool,
     ) -> Result<(), Refusal> {
-        if self.running.is_some() {
+        if self.running.is_some() || (!takeover && self.pair.is_some()) {
             return Err(Refusal::AlreadySending);
         }
+        let p = self.prepare(profile_text, encoder_name, fallback, devices, wanted)?;
+        if !takeover {
+            if p.profile.role == Role::BackupStandby {
+                return Err(Refusal::UseStandby);
+            }
+            if let Some(pair) = &p.profile.pair {
+                let link = self.open_link(&p.profile.name, pair, p.profile.role)?;
+                self.pair = Some(PairState {
+                    link,
+                    cfg: pair.clone(),
+                    standby: None,
+                    return_seen: None,
+                    last_try: None,
+                });
+            }
+        }
+        self.launch(p);
+        Ok(())
+    }
+
+    /// 待機のバックアップとして待つ（#18）。始めるときと同じことを確かめてから（キーが読めるかも）、知らせを見張る。
+    fn standby(
+        &mut self,
+        profile_text: String,
+        encoder_name: String,
+        fallback: Option<VideoEncoder>,
+        devices: Option<Picked>,
+        wanted: Vec<String>,
+    ) -> Result<(), Refusal> {
+        if self.running.is_some() || self.pair.is_some() {
+            return Err(Refusal::AlreadySending);
+        }
+        let p = self.prepare(profile_text, encoder_name, fallback, devices, wanted)?;
+        if p.profile.role != Role::BackupStandby {
+            return Err(Refusal::NotStandby);
+        }
+        // 現場ファイルを読むときに、待機のバックアップには `pair` があることを確かめている
+        let pair = p.profile.pair.clone().ok_or(Refusal::NotStandby)?;
+        let link = self.open_link(&p.profile.name, &pair, p.profile.role)?;
+        let mut session = p.session;
+        session.outputs = p.wanted;
+        log(format_args!("standing by for {}", session.profile_name));
+        self.pair = Some(PairState {
+            link,
+            cfg: pair,
+            standby: Some(session),
+            return_seen: None,
+            last_try: None,
+        });
+        Ok(())
+    }
+
+    /// 二重化の合言葉を鍵の保管場所から読み、知らせのつながりを開く（#18）。
+    fn open_link(
+        &self,
+        profile_name: &str,
+        pair: &profile::Pair,
+        role: Role,
+    ) -> Result<Link, Refusal> {
+        let passphrase = match self.keys.read(profile_name, pairing::PASSPHRASE_REF) {
+            Ok(Some(k)) => k,
+            Ok(None) => return Err(Refusal::PassphraseMissing),
+            Err(problem) => return Err(Refusal::PassphraseUnavailable { problem }),
+        };
+        let text = passphrase.for_key_store();
+        if !pairing::passphrase_ok(text) {
+            return Err(Refusal::PassphraseTooShort);
+        }
+        Link::open(pair, role, text.to_owned())
+    }
+
+    /// 引き継いだバックアップが、メインへ戻す（#18）。メインが送れているといま確かめられるときだけ。
+    /// 送出を止めて、また待機する。
+    fn hand_back(&mut self) -> Result<(), Refusal> {
+        let now_ms = self.now().as_millis() as u64;
+        let ok = self.pair.as_ref().is_some_and(|p| {
+            p.standby.is_some()
+                && p.link.watch.took_over().is_some()
+                && p.link.watch.peer_gets_through(now_ms)
+        });
+        if !ok {
+            return Err(Refusal::CannotHandBack);
+        }
+        log("handing back to the main PC");
+        if let Some(p) = self.pair.as_mut() {
+            // 見張りを最初からにする：メインが送っているのをまた確かめるまで引き継がない
+            p.link.watch = pairing::Watch::new(p.link.role(), &p.cfg);
+            p.last_try = None;
+        }
+        self.stop_sending();
+        Ok(())
+    }
+
+    /// 始める前に、全部を確かめて作る。何も起動しない。
+    fn prepare(
+        &self,
+        profile_text: String,
+        encoder_name: String,
+        fallback: Option<VideoEncoder>,
+        devices: Option<Picked>,
+        wanted: Vec<String>,
+    ) -> Result<Prepared, Refusal> {
         let os = Os::current().ok_or(Refusal::UnsupportedOs)?;
         let encoder = VideoEncoder::from_id(&encoder_name).ok_or(Refusal::UnknownEncoder)?;
         if encoder.os() != os {
@@ -276,8 +444,7 @@ impl Engine {
             d.line = Some(line);
             keys.push(key);
         }
-        let now = self.now();
-        let mut running = Running {
+        Ok(Prepared {
             session: Session {
                 profile_name: profile.name.clone(),
                 profile: profile_text,
@@ -286,6 +453,34 @@ impl Engine {
                 devices,
                 outputs: Vec::new(),
             },
+            profile,
+            os,
+            encoder,
+            capture_line,
+            monitor_port,
+            dests,
+            keys,
+            wanted,
+        })
+    }
+
+    /// 確かめて作ったとおりに起動する。
+    fn launch(&mut self, p: Prepared) {
+        let Prepared {
+            session,
+            profile,
+            os,
+            encoder,
+            capture_line,
+            monitor_port,
+            dests,
+            keys,
+            wanted,
+        } = p;
+        let fallback = session.fallback;
+        let now = self.now();
+        let mut running = Running {
+            session,
             began: now,
             capture_line,
             profile,
@@ -328,7 +523,6 @@ impl Engine {
             self.spawn_capture(&mut running, now);
         }
         self.running = Some(running);
-        Ok(())
     }
 
     /// 配信先1つの送り出しの行を、いまのキーで作る。キーは送出を始めるときと、配信先を始めるときにだけ読む。
@@ -548,7 +742,25 @@ impl Engine {
         }
     }
 
+    /// 人が止めた（または終える）。送出を止め、待機もやめる。相手へ「止めた」の知らせを送ってから、つながりを閉じる（#18）。
     fn stop(&mut self) {
+        if let Some(mut p) = self.pair.take() {
+            let now = self.now();
+            let wall = self.wall_ms(now);
+            for _ in 0..FAREWELL_NOTICES {
+                p.link.send(now, wall, false, false, Vec::new());
+            }
+            log(if p.standby.is_some() {
+                "stopped standing by"
+            } else {
+                "pair: told the other PC that sending stopped"
+            });
+        }
+        self.stop_sending();
+    }
+
+    /// 送出を止める（待機はそのまま）。
+    fn stop_sending(&mut self) {
         let now = self.now();
         let Some(running) = self.running.as_mut() else {
             return;
@@ -603,8 +815,101 @@ impl Engine {
         }
     }
 
-    /// 時間が進んだ。処理の終わりを見て、中核の決めたとおりに起動・停止する。
+    /// 時間が進んだ。処理の終わりを見て、中核の決めたとおりに起動・停止する。二重化の知らせも見る（#18）。
     pub fn tick(&mut self) {
+        self.tick_running();
+        self.tick_pair();
+    }
+
+    /// 二重化（#18）：相手の知らせを読み、待機のバックアップなら引き継ぐかを決め、こちらの知らせを送る。
+    fn tick_pair(&mut self) {
+        let Some(mut p) = self.pair.take() else {
+            return;
+        };
+        let now = self.now();
+        let now_ms = now.as_millis() as u64;
+        for h in p.link.receive(now_ms) {
+            match h {
+                Heard::PeerTookOver => log("pair: the backup PC says it took over"),
+            }
+        }
+        let ret = p
+            .return_seen
+            .filter(|(at, _)| now.saturating_sub(*at) <= RETURN_SEEN_FRESH)
+            .map_or(ReturnSeen::Unknown, |(_, r)| r);
+        if p.standby.is_some() {
+            if let Some(t) = p.link.watch.tick(now_ms, ret) {
+                log(format_args!(
+                    "pair: taking over ({:?}, return {:?})",
+                    t.why, t.return_seen
+                ));
+            }
+        }
+        let retry_due = p
+            .last_try
+            .is_none_or(|t| now.saturating_sub(t) >= TAKEOVER_RETRY);
+        if p.link.watch.took_over().is_some() && self.running.is_none() && retry_due {
+            if let Some(s) = p.standby.clone() {
+                p.last_try = Some(now);
+                if let Err(reason) =
+                    self.start(s.profile, s.encoder, s.fallback, s.devices, s.outputs, true)
+                {
+                    log(format_args!(
+                        "pair: could not start after taking over: {reason:?}"
+                    ));
+                }
+            }
+        }
+        let sending = self.running.as_ref().is_some_and(|r| !r.stopping);
+        let took_over = sending && p.link.watch.took_over().is_some();
+        let outputs = self.notice_outputs(now);
+        let wall = self.wall_ms(now);
+        p.link.send_due(now, wall, sending, took_over, outputs);
+        self.pair = Some(p);
+    }
+
+    /// 知らせに書く配信先：始めた配信先（止めていないもの）の状態と、送った量が増えているか。
+    fn notice_outputs(&self, now: Duration) -> Vec<OutNotice> {
+        let Some(r) = self.running.as_ref().filter(|r| !r.stopping) else {
+            return Vec::new();
+        };
+        r.dests
+            .iter()
+            .filter_map(|d| {
+                let s = &d.unit.state;
+                let state = match s.state() {
+                    State::Stopped => return None,
+                    State::Connecting => OutState::Connecting,
+                    State::Sending => OutState::Sending,
+                    State::Reconnecting => OutState::Reconnecting,
+                    State::Failed(_) => OutState::Failed,
+                };
+                Some(OutNotice {
+                    id: d.id.clone(),
+                    state,
+                    growing: state == OutState::Sending && s.kbps(now).is_some_and(|k| k > 0),
+                })
+            })
+            .collect()
+    }
+
+    /// 二重化の様子（#18）。
+    fn pair_status(&self, now: Duration) -> Option<PairStatus> {
+        let p = self.pair.as_ref()?;
+        let now_ms = now.as_millis() as u64;
+        Some(PairStatus {
+            role: p.link.role(),
+            standby: p.standby.clone(),
+            view: p.link.watch.view(now_ms),
+            peer_took_over: p.link.watch.peer_took_over(),
+            return_seen: p
+                .return_seen
+                .filter(|(at, _)| now.saturating_sub(*at) <= RETURN_SEEN_FRESH)
+                .map_or(ReturnSeen::Unknown, |(_, r)| r),
+        })
+    }
+
+    fn tick_running(&mut self) {
         let now = self.now();
         let Some(mut running) = self.running.take() else {
             return;
@@ -698,6 +1003,7 @@ impl Engine {
                 awake: Awake::Off,
                 compressing: livecarrier_core::fallback::Compressing::AsStarted,
                 out: Default::default(),
+                pair: self.pair_status(now),
             },
             Some(r) => Status {
                 // 送り直しに使うので、失敗で終わった配信先は「送っていた」に入れない
@@ -751,6 +1057,7 @@ impl Engine {
                 },
                 compressing: r.watch.view(|t| self.wall_ms(t)),
                 out: self.out_view(r, now),
+                pair: self.pair_status(now),
             },
         }
     }

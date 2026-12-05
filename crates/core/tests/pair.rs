@@ -35,6 +35,7 @@ fn notice(at_ms: u64, sending: bool, outputs: Vec<OutNotice>) -> Notice {
         from: Role::Main,
         at_ms,
         sending,
+        took_over: false,
         outputs,
     }
 }
@@ -188,8 +189,8 @@ fn old_and_repeated_notices_are_thrown_away() {
     let mut w = standby(WithoutReturn::Stay);
     let first = pair::seal(&notice(10_000, true, ok_outputs()), PASS);
     let second = pair::seal(&notice(11_000, true, ok_outputs()), PASS);
-    assert_eq!(w.heard(0, &first, PASS), Ok(()));
-    assert_eq!(w.heard(1_000, &second, PASS), Ok(()));
+    assert_eq!(w.heard(0, &first, PASS), Ok(None));
+    assert_eq!(w.heard(1_000, &second, PASS), Ok(None));
     assert_eq!(w.heard(2_000, &second, PASS), Err(Reject::Old));
     assert_eq!(w.heard(2_000, &first, PASS), Err(Reject::Old));
 }
@@ -203,7 +204,7 @@ fn notices_from_the_same_role_are_thrown_away() {
     assert_eq!(w.heard(0, &bytes, PASS), Err(Reject::WrongRole));
     // メインはバックアップの知らせを受け取る（相手が見えるかを出すため）
     let mut m = Watch::new(Role::Main, &settings(WithoutReturn::Stay));
-    assert_eq!(m.heard(0, &bytes, PASS), Ok(()));
+    assert_eq!(m.heard(0, &bytes, PASS), Ok(None));
     let own = pair::seal(&notice(2_000, true, ok_outputs()), PASS);
     assert_eq!(m.heard(0, &own, PASS), Err(Reject::WrongRole));
 }
@@ -588,9 +589,9 @@ fn the_pair_section_refuses_what_is_not_lan_or_not_clear() {
     assert_eq!(problems[0].kind, ProblemKind::SecretNotAllowed);
 }
 
-/// LAN で送り合う作り（#18）ができるまでは、`pair` のある現場ファイルを読まない（二重化が動くように見せない）。
+/// 現場ファイルに `pair` を書ける。待機のバックアップには要る（#18）。
 #[test]
-fn a_venue_file_with_pair_is_still_refused_until_lan_notices_exist() {
+fn a_venue_file_carries_pair_and_a_standby_needs_it() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design.ja.md");
     let doc = std::fs::read_to_string(path).unwrap();
     let sample = doc
@@ -605,9 +606,25 @@ fn a_venue_file_with_pair_is_still_refused_until_lan_notices_exist() {
         .0;
     let mut v: serde_json::Value = serde_json::from_str(sample).unwrap();
     v["pair"] = serde_json::json!({ "peer": "192.168.10.20:47100", "port": 47100, "lost_sec": 5, "failing_sec": 10, "without_return": "stay" });
+    let p = profile::read(&v.to_string()).unwrap();
+    assert_eq!(p.pair, Some(settings(WithoutReturn::Stay)));
+    // 書き戻しても同じ
+    assert_eq!(profile::read(&profile::write(&p)).unwrap(), p);
+
+    // 相手のない待機のバックアップは読まない
+    let mut v: serde_json::Value = serde_json::from_str(sample).unwrap();
+    v["role"] = serde_json::json!("backup-standby");
     let problems = profile::read(&v.to_string()).unwrap_err();
     assert_eq!(problems.len(), 1);
-    assert_eq!(problems[0].kind, ProblemKind::PairNotYet);
+    assert_eq!(
+        (problems[0].path.as_str(), &problems[0].kind),
+        ("pair", &ProblemKind::Missing)
+    );
+    // 相手のないメインと常時送出のバックアップは読む（1台で使う）
+    for role in ["main", "backup-hot"] {
+        v["role"] = serde_json::json!(role);
+        assert_eq!(profile::read(&v.to_string()).unwrap().pair, None, "{role}");
+    }
 }
 
 #[test]

@@ -15,7 +15,7 @@ use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -38,6 +38,20 @@ pub enum Request {
         devices: Option<Picked>,
         outputs: Vec<String>,
     },
+    /// 待機のバックアップとして待つ（#18、設計書 7.6）。中身は [`Request::Start`] と同じで、引き継ぐときにこのとおり始める。
+    /// 現場ファイルの役割が `backup-standby` のときだけ受ける。待つあいだは送らず、相手の知らせを見張る。
+    Standby {
+        profile: String,
+        encoder: String,
+        fallback: Option<VideoEncoder>,
+        devices: Option<Picked>,
+        outputs: Vec<String>,
+    },
+    /// 窓の戻りの映像の監視が確かめたこと（#18）。窓は 0.25 秒ごとに送る。送出役は 3 秒より古いものを「分からない」とする。
+    ReturnSeen { seen: crate::pair::ReturnSeen },
+    /// 引き継いだバックアップが、メインへ戻す（人が長押ししたとき。#18）。送出を止めて、また待機する。
+    /// メインが送れているといま確かめられるときだけ受ける。
+    HandBack {},
     /// 送出の最中に、配信先を1つ始める（#11）。
     StartOutput { output_id: String },
     /// 送出の最中に、配信先を1つ止める。取り込み・圧縮とほかの配信先は止めない（#11）。
@@ -83,6 +97,10 @@ pub enum Response {
     },
     /// 始めた。
     Started {},
+    /// 待機のバックアップとして待ち始めた（#18）。
+    StandingBy {},
+    /// 受け取った（[`Request::ReturnSeen`]）。
+    Noted {},
     /// 始めなかった。
     Refused { reason: Refusal },
     /// 止めている。
@@ -174,6 +192,20 @@ pub enum Refusal {
     FfmpegNotPinned,
     /// 受け渡しの口を用意できない。
     NoHandoffPort,
+    /// 待機のバックアップの現場ファイルは [`Request::Standby`] で待つ（#18）。
+    UseStandby,
+    /// 待機のバックアップの現場ファイルではない（#18）。
+    NotStandby,
+    /// 二重化の合言葉が鍵の保管場所に入っていない（#18）。
+    PassphraseMissing,
+    /// 二重化の合言葉を鍵の保管場所から読めなかった（#18）。
+    PassphraseUnavailable { problem: KeyProblem },
+    /// 二重化の合言葉が短い（[`crate::pair::MIN_PASSPHRASE_CHARS`] 文字より少ない）。
+    PassphraseTooShort,
+    /// 二重化の知らせを受け取るポートを開けない（ほかの処理が使っている、など）。
+    PairPortBusy,
+    /// メインへ戻せない：引き継いでいない、またはメインが送れているといま確かめられない（#18）。
+    CannotHandBack,
 }
 
 /// 送出役のいまの状態。
@@ -193,6 +225,25 @@ pub struct Status {
     pub compressing: Compressing,
     /// 送っている映像（#14、設計書 8.1）：監視の口と、取り込み・圧縮の処理の実測。
     pub out: OutView,
+    /// 二重化（#18、設計書 7.6）。現場ファイルに `pair` があり、送出の最中か待機のあいだだけ。
+    pub pair: Option<PairStatus>,
+}
+
+/// 二重化の様子（#18）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairStatus {
+    /// この PC の役割。
+    pub role: crate::profile::Role,
+    /// 待機のバックアップとして待っている中身（[`Request::Standby`]）。引き継いだあとも、メインへ戻すまで持つ。
+    /// 窓を開き直したときや、送出役を立ち上げ直したときに、窓はこれで待ち直す。
+    pub standby: Option<Session>,
+    /// 相手の様子と、引き継いだか。
+    pub view: crate::pair::View,
+    /// 相手（待機のバックアップ）が引き継いだと知らせてきているか（メインで使う）。
+    pub peer_took_over: bool,
+    /// 送出役が使っている戻りの映像の様子（窓から受け取ったもの。古ければ「分からない」）。
+    pub return_seen: crate::pair::ReturnSeen,
 }
 
 /// 送っている映像の監視に使うもの（#14）。分からない値は `None`（推測で埋めない）。

@@ -407,7 +407,12 @@ export type What =
   | { kind: "encoder_switched"; from: EncoderId; to: EncoderId }
   | { kind: "encoder_failing"; encoder: EncoderId }
   | { kind: "congested" }
-  | { kind: "uncongested" };
+  | { kind: "uncongested" }
+  | { kind: "standby_started"; profile_name: string }
+  | { kind: "standby_stopped" }
+  | { kind: "took_over"; why: "lost" | "main_failing"; return_seen: "not_set" | "receiving" | "not_receiving" | "unknown" }
+  | { kind: "peer_took_over" }
+  | { kind: "handed_back" };
 
 export type Tone = "done" | "attention" | "retrying" | "failed";
 

@@ -149,8 +149,8 @@ else:
 class Receiver:
     """SRT の受け手。送り手が切れると受け手の FFmpeg も終わるので、終わるたびに立て直す。"""
 
-    def __init__(self, ffmpeg: Path, out: Path, t0: float):
-        self.ffmpeg, self.out, self.t0 = ffmpeg, out, t0
+    def __init__(self, ffmpeg: Path, out: Path, t0: float, port: int = SRT_PORT, name: str = "receiver"):
+        self.ffmpeg, self.out, self.t0, self.port, self.name = ffmpeg, out, t0, port, name
         self.arrivals: list[float] = []  # 届いた時刻（開始からの秒）
         self.lock = threading.Lock()
         self.stopping = False
@@ -166,9 +166,9 @@ class Receiver:
                 time.sleep(0.2)
                 continue
             self.starts += 1
-            log = (self.out / f"receiver-{self.starts}.log").open("wb")
+            log = (self.out / f"{self.name}-{self.starts}.log").open("wb")
             cmd = [str(self.ffmpeg), "-hide_banner", "-nostdin", "-i",
-                   f"srt://127.0.0.1:{SRT_PORT}?mode=listener", "-map", "0", "-c", "copy",
+                   f"srt://127.0.0.1:{self.port}?mode=listener", "-map", "0", "-c", "copy",
                    "-flush_packets", "1", "-f", "framecrc", "-"]
             self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log)
             assert self.proc.stdout
@@ -209,18 +209,20 @@ class Receiver:
 
 
 class Standin:
-    def __init__(self, exe: Path, sender: Path, out: Path, n: int, t0: float, start: tuple[Path, ...] | None):
-        """`start` は（現場ファイル、圧縮の方式[、予備の方式（#44）]）。"""
+    def __init__(self, exe: Path, sender: Path, out: Path, n: int, t0: float, start: tuple[Path, ...] | None,
+                 env: dict[str, str] | None = None, name: str = "standin"):
+        """`start` は（現場ファイル、圧縮の方式[、予備の方式（#44）]）。`env` は足す環境変数（#18 で送出役を2つ動かすため）。"""
         self.lines: list[tuple[float, str]] = []
         self.lock = threading.Lock()
         self.t0 = t0
-        self.log = (out / f"standin-{n}.out").open("w", encoding="utf-8")
+        self.log = (out / f"{name}-{n}.out").open("w", encoding="utf-8")
         cmd = [str(exe), str(sender)]
         if start:
             cmd += [str(x) for x in start]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                     errors="replace", env={**os.environ, "LIVECARRIER_TEST_KEY": TEST_KEY})
+                                     errors="replace",
+                                     env={**os.environ, "LIVECARRIER_TEST_KEY": TEST_KEY, **(env or {})})
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:

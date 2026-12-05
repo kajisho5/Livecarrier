@@ -27,6 +27,7 @@ mod engine;
 pub mod hash;
 pub mod keys;
 mod once;
+mod pair_link;
 pub mod record;
 mod watch;
 

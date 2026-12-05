@@ -634,6 +634,7 @@ mod tests {
             awake: Awake::Off,
             compressing: crate::fallback::Compressing::AsStarted,
             out: Default::default(),
+            pair: None,
         }
     }
 
@@ -667,6 +668,7 @@ mod tests {
             awake: Awake::Held,
             compressing: crate::fallback::Compressing::AsStarted,
             out: Default::default(),
+            pair: None,
         }
     }
 

@@ -110,6 +110,7 @@ impl Sim {
             awake: Awake::Held,
             compressing: livecarrier_core::fallback::Compressing::AsStarted,
             out: Default::default(),
+            pair: None,
         }
     }
 }
@@ -502,4 +503,134 @@ fn congestion_of_one_destination_is_recorded_with_its_length() {
     assert!(whats
         .iter()
         .any(|(w, at, _)| matches!(w, What::Dropped { .. }) && *at == wall(sec(70))));
+}
+
+#[test]
+fn standing_by_taking_over_and_handing_back_are_recorded_once() {
+    // #18：待機を始めた、引き継いだ、メインへ戻した、待機をやめた、を変わったときに1回だけ記録する
+    use livecarrier_core::ipc::PairStatus;
+    use livecarrier_core::pair::{ReturnSeen, TakeOver, View, Why};
+    use livecarrier_core::profile::Role;
+    let plan = Session {
+        profile_name: "サンプル会場A 定例配信".into(),
+        profile: String::new(),
+        encoder: "libx264".into(),
+        fallback: None,
+        devices: None,
+        outputs: vec!["main".into()],
+    };
+    let waiting = |view: View| {
+        let mut s = Sim::new().status(sec(0));
+        s.session = None;
+        s.on_air_sec = None;
+        s.destinations.clear();
+        s.capture = CaptureView::Stopped;
+        s.pair = Some(PairStatus {
+            role: Role::BackupStandby,
+            standby: Some(plan.clone()),
+            view,
+            peer_took_over: false,
+            return_seen: ReturnSeen::NotSet,
+        });
+        s
+    };
+    let took = TakeOver {
+        why: Why::Lost,
+        at_ms: 0,
+        return_seen: ReturnSeen::NotSet,
+    };
+    let mut sending = waiting(View::TookOver(took));
+    {
+        let mut sim = Sim::new();
+        sim.live = true;
+        let live = sim.status(sec(0));
+        sending.session = live.session;
+        sending.on_air_sec = live.on_air_sec;
+        sending.capture = live.capture;
+    }
+    let seen = View::Seen {
+        sending: true,
+        failing_sec: None,
+    };
+    let mut stopped = waiting(seen);
+    stopped.pair = None;
+    let mut t = Tracker::new();
+    let mut whats = Vec::new();
+    for (i, s) in [
+        waiting(View::Unseen { rejected: None }),
+        waiting(seen),
+        sending.clone(),
+        sending,
+        waiting(seen),
+        waiting(seen),
+        stopped,
+    ]
+    .iter()
+    .enumerate()
+    {
+        whats.extend(
+            t.observe(s, wall(sec(i as u64)))
+                .into_iter()
+                .map(|e| e.what),
+        );
+    }
+    let pair_only: Vec<What> = whats
+        .into_iter()
+        .filter(|w| {
+            !matches!(
+                w,
+                What::SessionStarted { .. } | What::Stopped | What::Back { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        pair_only,
+        [
+            What::StandbyStarted {
+                profile_name: "サンプル会場A 定例配信".into()
+            },
+            What::TookOver {
+                why: Why::Lost,
+                return_seen: ReturnSeen::NotSet
+            },
+            // メインへ戻したことは、送出を止めた出来事の前に書く
+            What::HandedBack,
+            What::SessionStopped,
+            What::StandbyStopped,
+        ]
+    );
+}
+
+#[test]
+fn the_main_records_that_the_backup_took_over_once() {
+    use livecarrier_core::ipc::PairStatus;
+    use livecarrier_core::pair::{ReturnSeen, View};
+    use livecarrier_core::profile::Role;
+    let mut sim = Sim::new();
+    sim.live = true;
+    let with = |peer: bool| {
+        let mut s = sim.status(sec(0));
+        s.pair = Some(PairStatus {
+            role: Role::Main,
+            standby: None,
+            view: View::Seen {
+                sending: true,
+                failing_sec: None,
+            },
+            peer_took_over: peer,
+            return_seen: ReturnSeen::Receiving,
+        });
+        s
+    };
+    let mut t = Tracker::new();
+    let mut n = 0;
+    for (i, peer) in [false, true, true, false, true].into_iter().enumerate() {
+        n += t
+            .observe(&with(peer), wall(sec(i as u64)))
+            .iter()
+            .filter(|e| e.what == What::PeerTookOver)
+            .count();
+    }
+    // 知らせてきた 2 回（いったん取り下げたあと、また知らせてきた）
+    assert_eq!(n, 2);
 }

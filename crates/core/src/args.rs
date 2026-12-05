@@ -503,6 +503,7 @@ mod tests {
                 alarm_sound: true,
                 watch: None,
             },
+            pair: None,
         }
     }
 

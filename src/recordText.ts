@@ -93,6 +93,19 @@ const EN: RecordWords = {
         return "The line got congested. Not all is getting through.";
       case "uncongested":
         return `The line is clear again after ${d}.`;
+      case "standby_started":
+        return "Standing by as the backup PC.";
+      case "standby_stopped":
+        return "Stopped standing by.";
+      case "took_over": {
+        const why = w.why === "lost" ? "The main PC went out of sight." : "None of the main PC's outputs were getting through.";
+        const ret = w.return_seen === "not_receiving" ? " The return feed was not arriving." : w.return_seen === "receiving" ? "" : " The return feed could not be checked.";
+        return `This PC took over. ${why}${ret}`;
+      }
+      case "peer_took_over":
+        return "The backup PC says it took over.";
+      case "handed_back":
+        return "Handed back to the main PC. Standing by again.";
     }
   },
   unreadable: (n) => (n === 1 ? "1 line of the record could not be read." : `${n} lines of the record could not be read.`),
@@ -162,6 +175,19 @@ const JA: RecordWords = {
         return "回線が詰まり、送りきれなくなりました。";
       case "uncongested":
         return `回線の詰まりが${d}後に消えました。`;
+      case "standby_started":
+        return "バックアップとして待機を始めました。";
+      case "standby_stopped":
+        return "待機をやめました。";
+      case "took_over": {
+        const why = w.why === "lost" ? "メインの PC が見えなくなりました。" : "メインの PC のどの配信先も送れていませんでした。";
+        const ret = w.return_seen === "not_receiving" ? "戻りの映像は届いていませんでした。" : w.return_seen === "receiving" ? "" : "戻りの映像では確かめられませんでした。";
+        return `この PC が引き継ぎました。${why}${ret}`;
+      }
+      case "peer_took_over":
+        return "バックアップの PC が引き継いだと知らせてきました。";
+      case "handed_back":
+        return "メインの PC へ戻しました。また待機しています。";
     }
   },
   unreadable: (n) => `記録のうち ${n} 行を読めませんでした。`,
