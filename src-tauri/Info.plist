@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- #58：キャプチャ機器の映像と音を送るため、カメラとマイクの許可を求めるときの説明文。日本語は infoplist/ja.lproj/InfoPlist.strings -->
+	<key>NSCameraUsageDescription</key>
+	<string>Livecarrier sends the video from your capture device to the destinations you set.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Livecarrier sends the sound from your capture device to the destinations you set.</string>
+</dict>
+</plist>

@@ -788,6 +788,8 @@ docs             設計書、検証の記録、リリースノート
 - 配信先の確認表：配信先ごと・送り方ごとに送れたかを記録し、説明書と README に載せる。確かめていない欄は「未確認」と書く（#37）。縦長（1080×1920）を受け付けるかの欄も設ける（#40）。
 - 「確かめたこと」と「確かめていないこと」をリリースノートに分けて書く。
 - Mac の署名と公証：main に入るたびと、このリポジトリの中から出したプルリクエストのたびに、kajisho5/runway の手順で Developer ID の署名と Apple の公証を通す。通したアプリはブラウザで落としたものとして印を付けて開き、起動すること、送出役につながること、同梱の FFmpeg が映像を圧縮できること、送出役が同梱の FFmpeg の指紋の照合を通ることを確かめる。リリースに載せる Mac のアプリはこれを通したものだけにする（#20）。
+- Mac のカメラとマイクの許可（#58、2026-12-05 に自動で承認）：キャプチャ機器を開くのは、送出役が起動する同梱の FFmpeg。許可を求めるときの説明文を `src-tauri/Info.plist`（英語）と `src-tauri/infoplist/<言葉>.lproj/InfoPlist.strings`（英語・日本語）に置く。強めた実行環境（Hardened Runtime）ではカメラとマイクの権限（`com.apple.security.device.camera`・`com.apple.security.device.audio-input`）が要るので、`src-tauri/Entitlements.plist` をアプリ本体と FFmpeg に付ける。機器を開かない送出役には付けない。公証を通したアプリで、説明文と権限が入っていることを確かめる。許可の画面がどう出るか、許可しなかったときに FFmpeg が何を出すかは実機で確かめる（#19）
+  - 根拠：Apple の文書（2026-12-05 確認）。権限は「Hardened Runtime を有効にし、Resource Access の Camera・Audio Input を選ぶ」もので、「実行ファイルにだけ付ける」。https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.camera 、https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input 、https://developer.apple.com/documentation/security/hardened-runtime 。説明文の置き方は Tauri の文書（https://v2.tauri.app/distribute/macos-application-bundle/ 、2026-12-05 確認）
 
 ## 12. 危ない点
 

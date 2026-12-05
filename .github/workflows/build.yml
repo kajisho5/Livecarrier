@@ -437,9 +437,13 @@ jobs:
         cp build/ffmpeg/ffmpeg "src-tauri/binaries/ffmpeg-$triple" &&
         chmod +x src-tauri/binaries/*-"$triple" &&
         npm ci &&
-        npx tauri build --bundles app
+        npx tauri build --bundles app &&
+        codesign --force --sign - --entitlements src-tauri/Entitlements.plist target/release/bundle/macos/Livecarrier.app/Contents/MacOS/ffmpeg &&
+        codesign --force --sign - target/release/bundle/macos/Livecarrier.app/Contents/MacOS/livecarrier-sender
       products: target/release/bundle/macos/Livecarrier.app
       app_link: true
+      # #58：カメラとマイクの権限。アプリ本体に付ける。機器を開く FFmpeg には上の build で付け（送出役には付けない）、runway は付いた権限を残して署名し直す
+      entitlements: src-tauri/Entitlements.plist
     secrets: inherit
 
   mac-check:
@@ -482,6 +486,26 @@ jobs:
             grep -q '^Authority=Developer ID Application' "sign-$exe.txt"
             grep -q 'runtime' "sign-$exe.txt"
           done
+      - name: Check the camera and microphone descriptions and entitlements
+        # #58：許可を求めるときの説明文（英語と日本語）と、アプリ本体と FFmpeg に付けた権限
+        run: |
+          set -euxo pipefail
+          app=/Applications/Livecarrier.app
+          for key in NSCameraUsageDescription NSMicrophoneUsageDescription; do
+            /usr/libexec/PlistBuddy -c "Print :$key" "$app/Contents/Info.plist"
+            for lang in en ja; do
+              grep -q "^$key = " "$app/Contents/Resources/$lang.lproj/InfoPlist.strings"
+            done
+          done
+          for exe in "$app" "$app/Contents/MacOS/ffmpeg"; do
+            codesign -d --entitlements - --xml "$exe" > ent.plist
+            for key in com.apple.security.device.camera com.apple.security.device.audio-input; do
+              [ "$(/usr/libexec/PlistBuddy -c "Print :$key" ent.plist)" = true ]
+            done
+          done
+          # 送出役には付けない（機器を開かない）
+          codesign -d --entitlements - --xml "$app/Contents/MacOS/livecarrier-sender" > sender.plist 2>/dev/null || true
+          ! grep -q 'com.apple.security.device' sender.plist
       - name: Start the signed app and check that it runs
         run: |
           # app の確認と同じ3つを、署名と公証を通したアプリで確かめる
