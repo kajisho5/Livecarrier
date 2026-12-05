@@ -2,8 +2,8 @@
 
 use livecarrier_core::args::{Os, VideoEncoder};
 use livecarrier_core::ipc::{
-    decode, encode, Awake, CaptureView, DestinationView, KeyProblem, Moved, Refusal, Request,
-    Response, Session, StateView, Status, MAX_LINE, PROTOCOL,
+    decode, encode, Awake, CaptureView, DestinationView, KeyProblem, Moved, PairStatus, Refusal,
+    Request, Response, Session, StateView, Status, MAX_LINE, PROTOCOL,
 };
 use livecarrier_core::link::{Link, LinkAction};
 use livecarrier_core::plan::{plan, PlanProblem};
@@ -477,4 +477,29 @@ fn outputs_started_or_stopped_while_sending_are_resent() {
         [LinkAction::Resend(s)] => assert_eq!(s.outputs, vec!["backup".to_owned()]),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn a_takeover_is_not_resent_after_handing_back() {
+    // 待機のバックアップが引き継いで送り、メインへ戻した（#18）。送出役は待機に戻って送っていない
+    let s = session();
+    let standing = |sending: bool, session: Option<&Session>| Status {
+        pair: Some(PairStatus {
+            role: livecarrier_core::profile::Role::BackupStandby,
+            standby: Some(s.clone()),
+            view: livecarrier_core::pair::View::Unseen { rejected: None },
+            peer_took_over: false,
+            return_seen: livecarrier_core::pair::ReturnSeen::NotSet,
+            peer_silent_sec: None,
+        }),
+        ..status(sending, session)
+    };
+    let mut link = Link::new();
+    assert_eq!(link.status(&standing(false, None), sec(1)), []);
+    assert_eq!(link.status(&standing(true, Some(&s)), sec(2)), []);
+    assert_eq!(link.status(&standing(false, None), sec(3)), []);
+    assert_eq!(link.status(&standing(false, None), sec(4)), []);
+    // 待機の送出役が落ち、立ち上げ直した送出役は何もしていない：送り直さない（待ち直すのは窓の待機の側）
+    link.lost(sec(5));
+    assert_eq!(link.status(&status(false, None), sec(6)), []);
 }

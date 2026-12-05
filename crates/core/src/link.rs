@@ -70,7 +70,12 @@ impl Link {
     /// 送出役から状態を受け取った。つないだ直後の最初の状態もここに渡す。
     pub fn status(&mut self, status: &Status, now: Duration) -> Vec<LinkAction> {
         let mut actions = Vec::new();
+        // 待機のバックアップ（#18）の送出は、送出役が引き継いで始め、メインへ戻すと止める。窓が送りたいものではない。
+        // 送出役を立ち上げ直したときは、窓が待ち直す（引き継いでいたら、引き継いだまま）。ここで送り直すと、
+        // 戻したあとも始め直しを頼み続けてしまう
+        let standing_by = status.pair.as_ref().is_some_and(|p| p.standby.is_some());
         match (&status.session, &self.wanted) {
+            _ if standing_by => self.wanted = None,
             // 送出役が送っている。窓を開き直したときは、ここで中身を覚える
             (Some(session), _) => self.wanted = Some(session.clone()),
             // 送っていたいのに、送出役は送っていない（立ち上げ直した送出役）
