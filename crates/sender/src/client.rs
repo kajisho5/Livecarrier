@@ -169,6 +169,10 @@ pub struct Supervisor {
     origin_wall: SystemTime,
     /// 送出役を起動して、まだつながっていないなら、起動した時刻。
     last_spawn: Option<Instant>,
+    /// 利用者が待機のバックアップとして待たせた中身（#18）。送出役を立ち上げ直したら待ち直す。
+    standby: Option<Session>,
+    /// 最後に見た状態で、送出役が引き継いでいたか。待ち直すときに渡し、引き継いだまま始めさせる（自動では戻さないため）。
+    took_over: Option<livecarrier_core::pair::TakeOver>,
 }
 
 impl Supervisor {
@@ -181,6 +185,8 @@ impl Supervisor {
             origin: Instant::now(),
             origin_wall: SystemTime::now(),
             last_spawn: None,
+            standby: None,
+            took_over: None,
         })
     }
 
@@ -272,8 +278,44 @@ impl Supervisor {
                 }),
             }
         }
+        if let Some(plan) = self.standby.clone() {
+            match &status.pair {
+                Some(p) if p.standby.is_some() => {
+                    self.took_over = match p.view {
+                        livecarrier_core::pair::View::TookOver(t) => Some(t),
+                        _ => None,
+                    };
+                }
+                // 送出役を立ち上げ直した（待っていない、送ってもいない）：待ち直す
+                None if status.session.is_none() => {
+                    match self.ask(self.standby_request(&plan, self.took_over)) {
+                        Ok(r) => notices.push(Notice::Resent(r)),
+                        Err(e) => {
+                            self.lose(e.to_string(), &mut notices);
+                            return notices;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         notices.push(Notice::Status(status));
         notices
+    }
+
+    fn standby_request(
+        &self,
+        plan: &Session,
+        took_over: Option<livecarrier_core::pair::TakeOver>,
+    ) -> Request {
+        Request::Standby {
+            profile: plan.profile.clone(),
+            encoder: plan.encoder.clone(),
+            fallback: plan.fallback,
+            devices: plan.devices.clone(),
+            outputs: plan.outputs.clone(),
+            took_over,
+        }
     }
 
     fn send_start(&self, session: &Session) -> io::Result<Response> {
@@ -352,7 +394,7 @@ impl Supervisor {
     }
 
     /// 利用者が待機のバックアップとして待たせた（#18）。中身は [`Supervisor::start`] と同じ。
-    /// 送出役を立ち上げ直したときに待ち直すこと（#18b）は、まだしない。
+    /// 送出役を立ち上げ直したら待ち直す（引き継いでいたら、引き継いだまま）。
     pub fn standby(
         &mut self,
         profile: String,
@@ -368,13 +410,23 @@ impl Supervisor {
                 "the sender is not running yet",
             ));
         }
-        self.ask(Request::Standby {
+        let profile_name = livecarrier_core::profile::read(&profile)
+            .map(|p| p.name)
+            .map_err(|p| io::Error::other(format!("the profile has {} problem(s)", p.len())))?;
+        let plan = Session {
+            profile_name,
             profile,
             encoder,
             fallback,
             devices,
             outputs,
-        })
+        };
+        let r = self.ask(self.standby_request(&plan, None))?;
+        if r == (Response::StandingBy {}) {
+            self.standby = Some(plan);
+            self.took_over = None;
+        }
+        Ok(r)
     }
 
     /// 戻りの映像の監視が確かめたことを送出役へ渡す（#18。0.25 秒ごと）。
@@ -387,9 +439,11 @@ impl Supervisor {
         self.ask(Request::HandBack {})
     }
 
-    /// 利用者が止めた。
+    /// 利用者が止めた。待機もやめる。
     pub fn stop(&mut self) -> io::Result<Response> {
         self.link.user_stopped();
+        self.standby = None;
+        self.took_over = None;
         self.client
             .as_ref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no sender"))?
@@ -399,6 +453,8 @@ impl Supervisor {
     /// 送出を止めて、送出役を終える（窓を閉じると利用者が決めたとき）。
     pub fn quit(&mut self) -> io::Result<Response> {
         self.link.user_stopped();
+        self.standby = None;
+        self.took_over = None;
         let r = self
             .client
             .as_ref()

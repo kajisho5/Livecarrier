@@ -37,7 +37,14 @@ const SHOTS = [
   ["L2", "en", "return=worst&alarm=worst"], ["L2", "ja", "return=worst&alarm=worst&sound=blocked"],
   ["monitor", "en"], ["monitor", "ja"], ["monitor_chosen", "en"], ["monitor_chosen", "ja"], ["monitor_cannot", "en"], ["monitor_cannot", "ja"],
   ["monitor_problems", "en"], ["monitor_problems", "ja"], ["monitor_worst", "en"], ["monitor_worst", "ja"],
+  ["edit_pair_off", "en"], ["edit_pair_off", "ja"], ["edit_pair_standby", "en"], ["edit_pair_standby", "ja"],
+  ["edit_pair_problems", "en"], ["edit_pair_problems", "ja"], ["edit_pair_worst", "en"], ["edit_pair_worst", "ja"],
   ["L7", "en"], ["L7", "ja"], ["L7_done", "en"], ["L7_done", "ja"], ["L7_empty", "en"], ["L7_worst", "en"], ["L7_worst", "ja"],
+  ["L4", "en"], ["L4", "ja"], ["took_over_failing", "en"], ["took_over_failing", "ja"],
+  ["standby_ready", "en"], ["standby_ready", "ja"], ["standby_seen", "en"], ["standby_seen", "ja"],
+  ["standby_unseen", "en"], ["standby_unseen", "ja"], ["standby_held", "en"], ["standby_held", "ja"],
+  ["main_backup_seen", "en"], ["main_backup_seen", "ja"], ["main_peer_took_over", "en"], ["main_peer_took_over", "ja"],
+  ["pair_worst", "en"], ["pair_worst", "ja"], ["L4", "ja", "return=frozen&alarm=frozen"],
 ];
 
 mkdirSync(out, { recursive: true });

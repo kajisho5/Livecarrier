@@ -12,6 +12,9 @@ import {
   returnView,
   screen,
   startAll,
+  standby,
+  stopStandby,
+  handBack,
   startOutput,
   stopOutput,
   venue,
@@ -194,6 +197,9 @@ export function App() {
 
   const on: Handlers = {
     startAll: () => run(startAll),
+    standby: () => run(standby),
+    stopStandby: () => run(stopStandby),
+    handBack: () => run(handBack),
     locked: () => setNotice(words.lockedNote),
     start: (id) => run(() => startOutput(id)),
     stop: (id) => run(() => stopOutput(id)),

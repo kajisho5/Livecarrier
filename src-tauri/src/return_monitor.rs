@@ -1,6 +1,6 @@
 //! 戻りの映像の監視（#15、設計書 8.2・8.5）。窓のスレッドで動かし、送出役には何も頼まない。
 //!
-//! - 送出の最中だけ、送っている現場ファイルの「戻り」（[`detect::target`]）を読む。画面の「戻り」の見出しと同じ配信先
+//! - 送出の最中と待機のあいだ（#18）だけ、その現場ファイルの「戻り」（[`detect::target`]）を読む。画面の「戻り」の見出しと同じ配信先
 //! - 監視の FFmpeg の起動・起動し直し・止めることと、画像と判定は `livecarrier_sender::return_watch`
 //! - 画面は 0.5 秒ごとに [`View`] を受け取り、画像が新しくなったときだけ JPEG を受け取る
 //! - 戻りの URL は記録に出さない（キーや合言葉が入ることがある）
@@ -91,7 +91,7 @@ impl Latest {
     }
 }
 
-/// 見る戻りと、警報音を鳴らすか：送出の最中で、送っている現場ファイルに戻りの URL があるとき。
+/// 見る戻りと、警報音を鳴らすか：送出の最中か待機のバックアップとして待っているあいだで（#18）、その現場ファイルに戻りの URL があるとき。
 /// 送出役の状態にある現場ファイルの中身を読み直さずに済むよう、前の中身と同じなら前の答えを返す。
 #[derive(Default)]
 pub struct TargetOf {
@@ -100,7 +100,13 @@ pub struct TargetOf {
 
 impl TargetOf {
     pub fn get(&mut self, status: Option<&Status>) -> Option<(Target, bool)> {
-        let text = &status?.session.as_ref()?.profile;
+        // 待機のバックアップとして待っているあいだも、待っている現場ファイルの戻りを見る（#18。引き継ぐかを決めるのに使う）
+        let status = status?;
+        let text = &status
+            .session
+            .as_ref()
+            .or_else(|| status.pair.as_ref().and_then(|p| p.standby.as_ref()))?
+            .profile;
         match &self.last {
             Some((t, target)) if t == text => target.clone(),
             _ => {

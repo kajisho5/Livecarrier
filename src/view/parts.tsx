@@ -172,6 +172,29 @@ function useHold(done: () => void) {
   };
 }
 
+/** 押し続けて効く横長の押す物（44px、輪郭だけ）。押し続けているあいだ、地が左から 1 秒で満ちる（#18、見本 L4 の「長押しでメインへ戻す」）。 */
+export function HoldPillButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const hold = useHold(onPress);
+  return (
+    <button
+      type="button"
+      {...hold.handlers}
+      className="relative h-11 select-none overflow-hidden whitespace-nowrap rounded-full border-[1.5px] border-edge px-[18px] text-[14px] font-semibold text-ink hover:bg-raised"
+      style={{ touchAction: "none" }}
+    >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 origin-left bg-raised"
+        style={{
+          transform: `scaleX(${hold.holding ? 1 : 0})`,
+          transition: hold.holding ? `transform ${HOLD_MS}ms linear` : "none",
+        }}
+      />
+      <span className="relative">{label}</span>
+    </button>
+  );
+}
+
 /** 横長の押す物（44px）。いちばん大事な操作だけ INK の地にする。 */
 export function PillButton({ label, primary, onPress }: { label: string; primary: boolean; onPress: () => void }) {
   return (

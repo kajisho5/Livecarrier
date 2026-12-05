@@ -202,6 +202,31 @@ pub enum ReturnSeen {
     Unknown,
 }
 
+/// 窓の戻りの映像の監視から、確かめられたことを決める（#18）。
+/// `target` は見る戻りがあるか（現場ファイルに戻りの URL がある）。画像が来ていて「受け取れない」の判定がなければ「届いている」。
+/// 監視が止まっている、受け取り始めたばかり、のときは「分からない」。
+pub fn return_seen_of(
+    target: bool,
+    state: crate::detect::State,
+    findings: &[crate::detect::Finding],
+) -> ReturnSeen {
+    use crate::detect::{Finding, State};
+    if !target {
+        return ReturnSeen::NotSet;
+    }
+    match state {
+        State::Watching
+            if findings
+                .iter()
+                .any(|f| matches!(f, Finding::NotReceiving { .. })) =>
+        {
+            ReturnSeen::NotReceiving
+        }
+        State::Watching => ReturnSeen::Receiving,
+        State::Off | State::Starting | State::Stopped => ReturnSeen::Unknown,
+    }
+}
+
 /// 引き継ぐ理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -216,7 +241,7 @@ pub enum Why {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakeOver {
     pub why: Why,
-    /// 引き継いだ時刻（この PC の時計、ミリ秒）。
+    /// 引き継いだ時刻（[`Watch::tick_at`] に渡した時計、ミリ秒。送出役は 1970 年からのミリ秒を渡す）。
     pub at_ms: u64,
     /// そのときの戻りの映像。
     pub return_seen: ReturnSeen,
@@ -352,6 +377,18 @@ impl Watch {
         self.took_over
     }
 
+    /// 送出役を立ち上げ直したときに、前の送出役が引き継いでいたことを引き継ぐ（#18）。自動では戻さないので、引き継いだままにする。
+    pub fn resume(&mut self, t: TakeOver) {
+        if self.role == Role::BackupStandby {
+            self.took_over = Some(t);
+        }
+    }
+
+    /// 相手の知らせが最後に届いてからの秒数。一度も届いていなければ `None`。
+    pub fn silent_sec(&self, now_ms: u64) -> Option<u64> {
+        self.last_heard.map(|t| now_ms.saturating_sub(t) / 1000)
+    }
+
     /// 相手が引き継いでいると知らせてきているか。
     pub fn peer_took_over(&self) -> bool {
         self.peer_took_over
@@ -373,7 +410,13 @@ impl Watch {
     }
 
     /// 時間を進める。引き継ぐと決めたときだけ `Some` を返す（1回だけ）。待機のバックアップでなければ引き継がない。
+    /// 引き継いだ時刻には `now_ms` を書く。
     pub fn tick(&mut self, now_ms: u64, ret: ReturnSeen) -> Option<TakeOver> {
+        self.tick_at(now_ms, now_ms, ret)
+    }
+
+    /// [`Watch::tick`] と同じ。引き継いだ時刻には `at_ms`（画面と記録に出す時計）を書く。
+    pub fn tick_at(&mut self, now_ms: u64, at_ms: u64, ret: ReturnSeen) -> Option<TakeOver> {
         if self.role != Role::BackupStandby || self.took_over.is_some() || !self.armed {
             self.held = None;
             return None;
@@ -403,7 +446,7 @@ impl Watch {
         self.held = None;
         let t = TakeOver {
             why,
-            at_ms: now_ms,
+            at_ms,
             return_seen: ret,
         };
         self.took_over = Some(t);

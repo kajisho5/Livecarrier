@@ -45,6 +45,41 @@ pub struct Screen {
     /// 開始前の点検（#12。見本 L3 の左下）。送っていないときで、現場ファイルを開いているときだけ出す。
     /// 同じPCに Livecanary の結果があれば最後に1行足す（#22）。その行は「始められる」に使わない。
     pub checks: Vec<Check>,
+    /// 二重化（#18、設計書 7.6。見本 L4）。送出役が二重化のつながりを開いているときだけ出す。
+    pub pair: Option<PairBar>,
+}
+
+/// 上の帯に出す二重化の様子（#18）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PairBar {
+    /// この PC の役割。
+    pub role: crate::profile::Role,
+    pub line: PairLine,
+}
+
+/// 二重化の様子の文（#18）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PairLine {
+    /// 相手が見えない（「待機中」とは出さない）。最後に捨てた知らせの理由（合言葉が違う、など）があれば添える。
+    Unseen {
+        rejected: Option<crate::pair::Reject>,
+    },
+    /// 相手が見える。相手が送出の最中か、相手のどの配信先も送れていない秒数（送れていれば `None`）。
+    Seen {
+        peer_sending: bool,
+        failing_sec: Option<u64>,
+    },
+    /// 引き継ぐ理由はあるが、戻りの映像が届いているので引き継がない。
+    Held { why: crate::pair::Why },
+    /// この PC が引き継いだ。時刻は日本時間の「時:分」。メインの知らせが最後に届いてからの秒数を添える。
+    TookOver {
+        at: String,
+        why: crate::pair::Why,
+        silent_sec: Option<u64>,
+    },
+    /// 相手（待機のバックアップ）が引き継いだと知らせてきている（メインの PC）。
+    PeerTookOver,
 }
 
 /// 送っている映像の欄に出す、取り込み・圧縮の処理の実測（#14）。分からない値は `None`。
@@ -72,6 +107,8 @@ pub enum Top {
     OnAir { seconds: u64 },
     /// 止めている途中。
     Stopping,
+    /// 送っていない。待機のバックアップとして待っている（#18）。
+    StandingBy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -80,6 +117,12 @@ pub enum ScreenAction {
     StartAll,
     /// 送出中の本番ロック（見本 L1・L2）。設定と入力を変えられない。止めるのは配信先ごとの長押し（#12）。
     Locked,
+    /// 待機のバックアップとして待つ（#18。現場ファイルの役割が「待機」のとき、「すべて始める」の代わり）。
+    Standby,
+    /// 待機をやめる（#18）。
+    StopStandby,
+    /// 引き継いだバックアップを、長押しでメインへ戻す（#18、見本 L4）。本番ロックも兼ねる。
+    HandBack,
 }
 
 /// 印（`DESIGN.md` 6章）。
@@ -319,7 +362,16 @@ pub fn decide(f: &Facts) -> Screen {
     let Some(status) = f.sender else {
         return idle(f, Top::Unknown, false);
     };
+    let mut screen = decide_with(status, f);
+    screen.pair = pair_bar(status);
+    screen
+}
+
+fn decide_with(status: &Status, f: &Facts) -> Screen {
     if status.destinations.is_empty() {
+        if status.pair.as_ref().is_some_and(|p| p.standby.is_some()) {
+            return idle(f, Top::StandingBy, true);
+        }
         let top = match f.venue {
             None => Top::NoVenue,
             Some(p) if pre_start(p, f.devices, f.keys, f.encoder, f.ffmpeg).passed() => Top::Ready,
@@ -353,8 +405,41 @@ fn key_of(f: &Facts, o: &Output) -> Key {
 }
 
 /// 送っていないとき（または送出役の答えがないとき）。行は開いている現場ファイルから作る。
+/// 二重化の様子（#18）。
+fn pair_bar(status: &Status) -> Option<PairBar> {
+    use crate::pair::View;
+    let p = status.pair.as_ref()?;
+    let line = match p.view {
+        View::TookOver(t) => PairLine::TookOver {
+            at: jst_hm(t.at_ms),
+            why: t.why,
+            silent_sec: p.peer_silent_sec,
+        },
+        _ if p.peer_took_over => PairLine::PeerTookOver,
+        View::Held { why } => PairLine::Held { why },
+        View::Seen {
+            sending,
+            failing_sec,
+        } => PairLine::Seen {
+            peer_sending: sending,
+            failing_sec,
+        },
+        View::Unseen { rejected } => PairLine::Unseen { rejected },
+    };
+    Some(PairBar { role: p.role, line })
+}
+
 fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
-    let action = (top == Top::Ready).then_some(ScreenAction::StartAll);
+    // 役割が「待機」の現場ファイルは、始める代わりに待つ（#18）。配信先を1つずつ始めることもしない
+    let standby_role = f
+        .venue
+        .is_some_and(|p| p.role == crate::profile::Role::BackupStandby);
+    let action = match top {
+        Top::Ready if standby_role => Some(ScreenAction::Standby),
+        Top::Ready => Some(ScreenAction::StartAll),
+        Top::StandingBy => Some(ScreenAction::StopStandby),
+        _ => None,
+    };
     let pre = f
         .venue
         .map(|p| pre_start(p, f.devices, f.keys, f.encoder, f.ffmpeg));
@@ -367,6 +452,7 @@ fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
                     let key = key_of(f, o);
                     // 配信先を1つだけ始めるときも、取り込み・圧縮の部品・FFmpeg の点検は通っていること
                     let can_start = sender_known
+                        && !standby_role
                         && pre.as_ref().is_some_and(|r| r.passes_for(p, f.keys, &o.id));
                     Row {
                         id: o.id.clone(),
@@ -412,6 +498,7 @@ fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
                     .collect()
             })
             .unwrap_or_default(),
+        pair: None,
     }
 }
 
@@ -452,7 +539,18 @@ fn sending(status: &Status, f: &Facts) -> Screen {
     Screen {
         venue: session.map(|s| s.profile_name.clone()),
         top,
-        action: (!stopping).then_some(ScreenAction::Locked),
+        // 引き継いだバックアップは、本番ロックの代わりに「長押しでメインへ戻す」（#18）
+        action: (!stopping).then_some(
+            if status
+                .pair
+                .as_ref()
+                .is_some_and(|p| matches!(p.view, crate::pair::View::TookOver(_)))
+            {
+                ScreenAction::HandBack
+            } else {
+                ScreenAction::Locked
+            },
+        ),
         input: profile.as_ref().map(input_view),
         compress: encoder.into(),
         return_video: profile.as_ref().map(return_view),
@@ -470,6 +568,7 @@ fn sending(status: &Status, f: &Facts) -> Screen {
             OutMeter::default()
         },
         checks: Vec::new(),
+        pair: None,
     }
 }
 

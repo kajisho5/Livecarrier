@@ -46,6 +46,9 @@ pub enum Request {
         fallback: Option<VideoEncoder>,
         devices: Option<Picked>,
         outputs: Vec<String>,
+        /// 前の送出役が引き継いでいた（窓が送出役を立ち上げ直して待ち直すとき）。あれば、引き継いだまま始める。
+        #[serde(default)]
+        took_over: Option<crate::pair::TakeOver>,
     },
     /// 窓の戻りの映像の監視が確かめたこと（#18）。窓は 0.25 秒ごとに送る。送出役は 3 秒より古いものを「分からない」とする。
     ReturnSeen { seen: crate::pair::ReturnSeen },
@@ -244,6 +247,8 @@ pub struct PairStatus {
     pub peer_took_over: bool,
     /// 送出役が使っている戻りの映像の様子（窓から受け取ったもの。古ければ「分からない」）。
     pub return_seen: crate::pair::ReturnSeen,
+    /// 相手の知らせが最後に届いてからの秒数。一度も届いていなければ `None`。
+    pub peer_silent_sec: Option<u64>,
 }
 
 /// 送っている映像の監視に使うもの（#14）。分からない値は `None`（推測で埋めない）。
