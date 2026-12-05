@@ -146,7 +146,7 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
   "name": "サンプル会場A 定例配信",
   "role": "main",
   "input": { "kind": "device", "video": "Delta Capture 4K", "audio": "Nimbus Audio 8" },
-  "video": { "width": 1920, "height": 1080, "fps": "60000/1001", "bitrate_kbps": 6000, "keyframe_sec": 2 },
+  "video": { "width": 1920, "height": 1080, "fps": "60000/1001", "bitrate_kbps": 6000, "keyframe_sec": 2, "rotate": "none" },
   "audio": { "bitrate_kbps": 160, "sample_rate": 48000, "channels": 2 },
   "outputs": [
     { "id": "main", "slot": "main", "label": "Example Live メイン", "protocol": "srt", "url": "srt://ingest.example.invalid:9000", "key_ref": "main", "enabled": true, "return_url": "https://cdn.example.invalid/live/a.m3u8" },
@@ -180,6 +180,7 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
   - `url` に配信キーを書ける形（`user:pass@`、`streamid`、`passphrase`）があれば読み込まない。キーは鍵の保管場所に置く。
   - 知らない項目や同じ項目が2回あるファイルは読み込まない。キーや合言葉を書けそうな名前の項目には、「キーや合言葉は現場ファイルに書かない」という理由を出す。
   - 幅・高さ・送る速さ（kbps）・秒・標本化の周波数・チャンネル数は 1 以上の整数。`keyframe_sec` も整数の秒。
+  - `video.width`・`video.height` は入力（キャプチャ機器）の大きさ。`video.rotate` は入力の向きで、`none`（回さない）、`clockwise`（時計回りに 90°）、`counterclockwise`（反時計回りに 90°）のどれか。回すと縦横を入れ替えた大きさで送る（1920×1080 → 1080×1920。7.8）。項目が無いファイルは回さないものとして読む（#40 より前に作ったファイルのため）
   - `return_url` は項目そのものを省けない。戻りの映像がないときは `null` と書く。頭は `http`、`https`、`srt`、`rtmp` のどれか（8.2）。
   - だめな点は最初の1つで止めず、「どの項目が、なぜだめか」をすべて出す。理由にはファイルに書かれた値を入れない。
   - `pair` の中身は #17 で決める。それまでは `pair` がある現場ファイルを読み込まない。
@@ -370,13 +371,14 @@ FFmpeg と送出役の同梱のしかた：Tauri の `bundle.externalBin` に登
   - テスト信号：`testsrc2`（大きさと速さは現場ファイルの値）と 1000 Hz の `sine`。どちらも `-re` で実時間にする。
   - キャプチャ機器：Windows は `-f dshow -i video=映像の Alternative name:audio=音声の Alternative name`、macOS は `-f avfoundation -i 映像の番号:音声の番号`。名前ではなく、開始前の点検で決めた識別を渡す（7.5、#57）。機器には現場ファイルの大きさと速さを `-video_size` と `-framerate` で頼む。合わない機器なら始まらない。縮めたり速さを変えたりして、推測で合わせることはしない。
   - 機器の名前に `:` があれば行を作らない。文書にこの場合の書き方がないため。
+  - 縦型（#40）：現場ファイルの `video.rotate` が `clockwise` なら `-vf transpose=clock`、`counterclockwise` なら `-vf transpose=cclock` を `-c:v` の前に入れ、圧縮の前に 90° 回す。`none` なら入れない。機器には入力の大きさ（回す前）を頼む。開始前の試し圧縮（7.5）も同じ行なので、回した縦長で確かめる。画面では送る大きさで書く。入力の行は「Delta Capture 4K、縦長 1080 × 1920 59.94。」、試し圧縮の画質は「1080 × 1920 59.94」。回す向きは編集画面の入力の欄にある「向き」で選び、そこで見る。「向き」は入力の欄にだけ出す（配信先の欄には出さない）。見せ方は画面の見本（`docs/verification/2026-12-screens/L10_vertical-*.png`、`vertical-*.png`、`vertical_test-ja.png`）で決めた（自動で承認。2026-12-05）。GitHub Actions では、縦長 1080×1920、59.94 コマを Media Foundation と VideoToolbox は 1.00 倍で圧縮できた。予備の VideoToolbox (CPU) は 0.96 倍で、試し圧縮に通らなかった（`docs/verification/2026-12-vertical.md`）。根拠：FFmpeg 8.1.4 の `doc/filters.texi` の transpose（`clock` は時計回りに 90°、`cclock` は反時計回りに 90°。どちらも上下を反転しない）
   - 映像：`-c:v 圧縮の部品 -pix_fmt nv12 -b:v 速さk -g コマ数`。コマ数はコマの速さ×キーフレームの秒を四捨五入する（59.94 コマ×2 秒 → 120）。
   - 音：`-c:a aac -b:a 速さk -ar 標本化の周波数 -ac チャンネル数`。
   - 受け渡し：`-f tee` で、配信先ごとに `[f=mpegts:onfail=ignore]udp://127.0.0.1:口の番号?pkt_size=1316` へ書く。1つの口に書けなくても、ほかの口へは書き続ける。
 - 送り出しの行：`-i udp://127.0.0.1:口の番号?overrun_nonfatal=1 -map 0 -c copy`。RTMP と RTMPS は `-f flv` で「URL/キー」へ送る。SRT は `-f mpegts` で、URL の `streamid` にキーをパーセントエンコードして入れる。
 - RTMP の URL に `?` か `#` があるとき、SRT の URL に `#` があるときは、キーを足す場所を決められないので行を作らない。
 - 記録・エラー・画面に出すのは、伏せ字を通した形だけ（`crates/core/src/redact.rs`）。伏せるのは、分かっているキー（そのままの形とパーセントエンコードした形）、URL の `user:password@`、URL の `streamid`・`passphrase` などキーを入れる名前の値、RTMP の URL のアプリ名より後ろ。
-- 監視の行は見せ方を決める #14 で足す。縦型の配信（#40）は #40 で足す。
+- 監視の行は見せ方を決める #14 で足す。送っている映像の監視（8.1）には、回したあとの映像を出す（受け渡しの映像は回したあとのため）。
 - 根拠：https://ffmpeg.org/ffmpeg-devices.html （dshow、avfoundation）、https://ffmpeg.org/ffmpeg-protocols.html （srt、udp）、https://ffmpeg.org/ffmpeg-formats.html （tee）、https://ffmpeg.org/ffmpeg.html （-progress）、https://github.com/FFmpeg/FFmpeg/blob/n8.1.4/libavformat/libsrt.c （2026-12-04 確認）
 - 未確認：キャプチャ機器での行（実機で確かめる。#19）。圧縮の部品ごとの細かい設定（プリセットなど）は入れていない。入れるときは検証してから足す。
 
@@ -628,7 +630,15 @@ docs             設計書、検証の記録、リリースノート
 - 実機：キャプチャ機器と実際の配信先は、自動では確かめられない。手順書を作り、人が確かめた結果を `docs/verification/` に残す。
 - 実機での長時間：実機のキャプチャ機器で 3 時間以上送り、映像と音のずれが広がらないかを人が確かめる（#46）。
 - 長時間の連続：リリースのたびに、テスト信号を同じPCの中の受け口へ長い時間送り続ける。通らなければリリースしない。流す時間は GitHub Actions の上限を確かめて決める（#38）。
-- 配信先の確認表：配信先ごと・送り方ごとに送れたかを記録し、説明書と README に載せる。確かめていない欄は「未確認」と書く（#37）。
+  - 決まり（#38 で決めた。自動で承認。2026-12-05）：main に入ったときに新しいバージョンなら、リリースの前に Windows と macOS で 5 時間（18000 秒）流す。GitHub が用意する実行機の1つのジョブは 6 時間までなので（https://docs.github.com/en/actions/reference/limits 、2026-12-05 確認）、組み立てと片付けの時間を残した。workflow「build」の soak ジョブ、台本は `scripts/verify/soak_e2e.py`
+  - 送るもの：本物の送出役と同梱の FFmpeg で、テスト信号 1920×1080、59.94 コマ、6000 kbps、音声 AAC 160 kbps を、同じPCの中の SRT と RTMP の受け口へ送る
+  - 記録すること：止まった回数（取り込み・圧縮と送出役）、配信先ごとのつなぎ直した回数、受け口ごとの映像が届かなかった一番長い間（始めの 30 秒は数えない）、映像と音の時刻の差（はじめの約1分とおわりの約1分の平均）、送出役と FFmpeg の CPU とメモリ
+  - 通る条件：止まった回数とつなぎ直した回数が 0。届かなかった一番長い間が 2 秒未満。時刻の差の広がり（おわり − はじめ）が ±0.1 秒以内（M0 の 30 分の連続では幅 -0.017〜0.022 秒だった。`docs/verification/2026-12-send-method.md`）。終わったあとに FFmpeg が残らない。試験用の配信キーが平文で出ない。CPU とメモリは記録するだけで、条件にしない
+  - 結果は成果物 soak-* に残し、リリースのときにリリースノートの「確かめたこと：5 時間の連続（自動）」に足す。仮想の環境で確かめたことと書き、実機（#19、#46）とは分ける
+  - プルリクエストでは同じ台本を 2 分だけ動かして仕組みを確かめる（「Check the sender」の「Keep sending for a short while」）
+  - リリースを待たずに確かめたいときは、workflow「build」を手で動かす（秒数を選べる。初めは 18000 秒）。リリースはしない
+  - main に続けて入れると、走っている連続は止まり（workflow の concurrency）、新しい main でやり直す
+- 配信先の確認表：配信先ごと・送り方ごとに送れたかを記録し、説明書と README に載せる。確かめていない欄は「未確認」と書く（#37）。縦長（1080×1920）を受け付けるかの欄も設ける（#40）。
 - 「確かめたこと」と「確かめていないこと」をリリースノートに分けて書く。
 - Mac の署名と公証：main に入るたびと、このリポジトリの中から出したプルリクエストのたびに、kajisho5/runway の手順で Developer ID の署名と Apple の公証を通す。通したアプリはブラウザで落としたものとして印を付けて開き、起動すること、送出役につながること、同梱の FFmpeg が映像を圧縮できること、送出役が同梱の FFmpeg の指紋の照合を通ることを確かめる。リリースに載せる Mac のアプリはこれを通したものだけにする（#20）。
 

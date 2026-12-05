@@ -231,6 +231,8 @@ pub struct InputView {
     /// コマの速さ（`59.94`、`30`）。
     pub fps: String,
     pub bitrate_kbps: u32,
+    /// 入力の向き（#40）。`width`・`height` は入力の大きさ（回す前）。
+    pub rotate: crate::profile::Rotate,
 }
 
 /// このPCで使う圧縮の部品を試した結果（窓が試す。設計書 5.3）。
@@ -520,6 +522,7 @@ fn input_view(p: &Profile) -> InputView {
         height: p.video.height,
         fps: fps_text(p.video.fps.num, p.video.fps.den),
         bitrate_kbps: p.video.bitrate_kbps,
+        rotate: p.video.rotate,
     }
 }
 

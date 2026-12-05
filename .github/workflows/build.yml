@@ -12,6 +12,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  # #38：リリースを待たずに長時間の連続だけを確かめたいとき、手で動かす
+  workflow_dispatch:
+    inputs:
+      soak_seconds:
+        description: 流し続ける秒数
+        required: true
+        default: "18000"
 
 permissions:
   contents: read
@@ -236,13 +243,17 @@ jobs:
         run: |
           mkdir -p build/sender-e2e
           for encoder in $ENCODERS; do
-            for q in "1280x720 30 3000" "1920x1080 30 6000" "1920x1080 60000/1001 6000" "1920x1080 60000/1001 9000"; do
+            # 最後の1つは縦長（#40）：横に倒したカメラの 1920×1080 を時計回りに回して 1080×1920 で圧縮する
+            for q in "1280x720 30 3000" "1920x1080 30 6000" "1920x1080 60000/1001 6000" "1920x1080 60000/1001 9000" "1920x1080 60000/1001 6000 clockwise"; do
               set -- $q
-              echo "### $encoder $1 $2 ${3}k" | tee -a build/sender-e2e/trial.txt
-              "target/release/examples/try_encode$EXT" "target/release/ffmpeg$EXT" "$encoder" "$1" "$2" "$3" | tee -a build/sender-e2e/trial.txt
+              echo "### $encoder $1 $2 ${3}k ${4:-none}" | tee -a build/sender-e2e/trial.txt
+              "target/release/examples/try_encode$EXT" "target/release/ffmpeg$EXT" "$encoder" "$1" "$2" "$3" "${4:-none}" | tee -a build/sender-e2e/trial.txt
             done
           done
           { echo '## Trial encode'; echo '```'; grep '^trial: ' build/sender-e2e/trial.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: Turn the input to vertical
+        # #40：中核が組み立てる transpose=clock／cclock で、同梱の FFmpeg が決めた向きに回すか（設計書 7.8）
+        run: ${{ matrix.py }} scripts/verify/rotate_check.py "target/release/ffmpeg${{ matrix.ext }}" | tee build/sender-e2e/rotate.txt
       - name: A changed FFmpeg is refused
         env:
           EXT: ${{ matrix.ext }}
@@ -286,6 +297,28 @@ jobs:
             --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
             --target ${{ matrix.target }} \
             --out build/fallback-e2e
+      - name: Send the input turned to vertical
+        # #40：現場ファイルで向きを変え、回した映像を圧縮して受け口に届くこと（大きさが入れ替わること）を確かめる
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          ${{ matrix.py }} scripts/verify/vertical_e2e.py \
+            --sender "target/release/livecarrier-sender$EXT" \
+            --standin "target/release/examples/window_standin$EXT" \
+            --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
+            --target ${{ matrix.target }} \
+            --out build/vertical-e2e
+      - name: Keep sending for a short while
+        # #38：リリースの前に流す長時間の連続（soak ジョブ）と同じ台本を 2 分だけ動かし、仕組みが動くことを確かめる
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          ${{ matrix.py }} scripts/verify/soak_e2e.py --seconds 120 \
+            --sender "target/release/livecarrier-sender$EXT" \
+            --standin "target/release/examples/window_standin$EXT" \
+            --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
+            --target ${{ matrix.target }} \
+            --out build/soak-short
       - name: Only the congested destination is shown as congested
         # #45：配信先を2つにし、片方だけ回線を細くする（台本の中の中継で 1 Mbps に絞る）。
         # 細くした配信先だけが「詰まっている」になり、もう片方は送り続け、戻すと消えることを確かめる
@@ -326,6 +359,8 @@ jobs:
           cat build/sender-e2e/summary.md >>"$GITHUB_STEP_SUMMARY" || true
           { echo; echo '### 予備の方式への切り替え（#44）'; cat build/fallback-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
           { echo; echo '### 回線の詰まり（#45）'; cat build/congestion-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
+          { echo; echo '### 短い連続（#38）'; cat build/soak-short/soak.md; } >>"$GITHUB_STEP_SUMMARY" || true
+          { echo; echo '### 縦型（#40）'; cat build/sender-e2e/rotate.txt; cat build/vertical-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -334,6 +369,8 @@ jobs:
             build/sender-e2e
             build/fallback-e2e
             build/congestion-e2e
+            build/vertical-e2e
+            build/soak-short
           if-no-files-found: error
 
   mac-signed:
@@ -464,13 +501,13 @@ jobs:
           target/release/examples/key_check /Applications/Livecarrier.app/Contents/MacOS/livecarrier-sender key-profile.json h264_videotoolbox \
             "$HOME/Library/Application Support/com.seventhwell.livecarrier" "$HOME/Library/Logs/com.seventhwell.livecarrier"
 
-  release:
-    name: Release when the version is new
-    needs: [core, app, sender, mac-check]
+  version:
+    name: Read the version
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      new: ${{ steps.version.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read the version
@@ -484,29 +521,120 @@ jobs:
           else
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
+
+  soak:
+    # #38：新しいバージョンをリリースする前に、本物の送出役と同梱の FFmpeg で 5 時間流し続ける（設計書 11章「長時間の連続」）。
+    # GitHub が用意する実行機の1つのジョブは 6 時間まで（https://docs.github.com/en/actions/reference/limits 、
+    # 2026-12-05 確認）。組み立てと片付けの時間を残して 5 時間にする。通らなければリリースしない
+    name: Keep sending for 5 hours on ${{ matrix.name }}
+    needs: [version]
+    # version は main への push のときだけ動く。手で動かしたときは飛ばされるので、それでも動くようにする
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.version.outputs.new == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-2025
+            target: windows-x86_64
+            ext: .exe
+            py: python
+          - name: macOS
+            os: macos-15
+            target: macos-arm64
+            ext: ""
+            py: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Get the pinned FFmpeg
+        run: ffmpeg/fetch-pinned.sh ${{ matrix.target }} build/ffmpeg
+      - name: Build the sender and the window stand-in
+        run: cargo build --release -p livecarrier-sender --features test-keys --bins --examples
+      - name: Put FFmpeg beside the sender
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          cp "build/ffmpeg/ffmpeg$EXT" "target/release/ffmpeg$EXT"
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign --force --sign - "target/release/ffmpeg"
+          fi
+          "target/release/examples/check_ffmpeg$EXT" "target/release/ffmpeg$EXT" ${{ matrix.target }}
+      - name: Keep sending for 5 hours
+        env:
+          EXT: ${{ matrix.ext }}
+          SECONDS_TO_SEND: ${{ inputs.soak_seconds || '18000' }}
+        run: |
+          ${{ matrix.py }} scripts/verify/soak_e2e.py --seconds "$SECONDS_TO_SEND" \
+            --sender "target/release/livecarrier-sender$EXT" \
+            --standin "target/release/examples/window_standin$EXT" \
+            --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
+            --target ${{ matrix.target }} \
+            --out build/soak
+      - name: Summary
+        if: always()
+        run: cat build/soak/soak.md >>"$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: soak-${{ matrix.target }}
+          path: build/soak
+          if-no-files-found: error
+
+  release:
+    name: Release when the version is new
+    needs: [core, app, sender, mac-check, version, soak]
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Windows のインストーラーと、署名と公証を通した Mac のアプリ（署名を付け直しただけのものは出さない、#20）
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.version.outputs.new == 'true'
         with:
           name: livecarrier-windows
           path: artifacts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.version.outputs.new == 'true'
         with:
           name: Livecarrier-notarized
           path: signed
+      # #38：5 時間の連続の結果。リリースノートの「確かめたこと」に足す
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: soak-*
+          path: soak
       - name: Publish
-        if: steps.version.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           notes="docs/release-notes/$VERSION.md"
           test -f "$notes" || { echo "write $notes before releasing $VERSION" && exit 1; }
+          # 長時間の連続の結果を足す（GitHub Actions の仮想の環境で確かめたもの。実機ではない）
+          body=build/release-notes.md
+          mkdir -p build
+          {
+            cat "$notes"
+            echo
+            echo "## 確かめたこと：5 時間の連続（自動）"
+            echo
+            echo "GitHub Actions の仮想の環境で、送出役と同梱の FFmpeg を使って確かめた。実機で確かめたものではない。"
+            for f in soak/soak-windows-x86_64/soak.md soak/soak-macos-arm64/soak.md; do
+              test -f "$f" || { echo "missing $f" >&2; exit 1; }
+              echo
+              cat "$f"
+            done
+          } >"$body"
           # 1.0 より前は試作として出す
           flag=""
           case "$VERSION" in 0.*) flag="--prerelease" ;; esac
           # 名前は Tauri が付ける形にそろえる
           mv signed/*.dmg "artifacts/Livecarrier_${VERSION}_aarch64.dmg"
           ls -la artifacts
-          gh release create "v$VERSION" artifacts/* --target "$GITHUB_SHA" --title "Livecarrier $VERSION" --notes-file "$notes" $flag
+          gh release create "v$VERSION" artifacts/* --target "$GITHUB_SHA" --title "Livecarrier $VERSION" --notes-file "$body" $flag

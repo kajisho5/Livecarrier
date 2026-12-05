@@ -193,7 +193,10 @@ const EN: Words = {
   input: (i, c, _onAir) => {
     if (c.kind === "none_works") return "This PC cannot compress video.";
     if (i === null) return "";
-    const what = `${source("en", i)} at ${i.height}p ${i.fps}`;
+    const what =
+      i.rotate === "none"
+        ? `${source("en", i)} at ${i.height}p ${i.fps}`
+        : `${source("en", i)} at vertical ${i.height} × ${i.width} ${i.fps}`;
     switch (c.kind) {
       case "chosen":
         return `${what}, compressed by ${c.label} to ${mbps(i.bitrate_kbps)} Mbps.`;
@@ -306,7 +309,10 @@ const JA: Words = {
   input: (i, c, onAir) => {
     if (c.kind === "none_works") return "このPCでは映像を圧縮できません。";
     if (i === null) return "";
-    const what = `${source("ja", i)}、${i.height}p ${i.fps}。`;
+    const what =
+      i.rotate === "none"
+        ? `${source("ja", i)}、${i.height}p ${i.fps}。`
+        : `${source("ja", i)}、縦長 ${i.height} × ${i.width} ${i.fps}。`;
     switch (c.kind) {
       case "chosen":
         return `${what}${c.label} で ${mbps(i.bitrate_kbps)} Mbps に圧縮${onAir ? "しています" : "します"}。`;

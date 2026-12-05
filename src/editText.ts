@@ -32,6 +32,9 @@ export type EditWords = {
   picture: string;
   bitrate: string;
   keyframe: string;
+  /** 入力の向き（#40）。 */
+  rotate: string;
+  rotateOptions: Record<"none" | "clockwise" | "counterclockwise", string>;
   soundBitrate: string;
   sampleRate: string;
   channels: string;
@@ -181,6 +184,12 @@ const EN: EditWords = {
   picture: "Picture",
   bitrate: "Bitrate",
   keyframe: "Keyframe every",
+  rotate: "Orientation",
+  rotateOptions: {
+    none: "As it comes (landscape)",
+    clockwise: "Turn 90° clockwise (vertical)",
+    counterclockwise: "Turn 90° counterclockwise (vertical)",
+  },
   soundBitrate: "Sound bitrate",
   sampleRate: "Sample rate",
   channels: "Channels",
@@ -362,6 +371,12 @@ const JA: EditWords = {
   picture: "解像度とコマの速さ",
   bitrate: "ビットレート",
   keyframe: "キーフレームの間隔",
+  rotate: "向き",
+  rotateOptions: {
+    none: "回さない（横長）",
+    clockwise: "時計回りに 90° 回す（縦長）",
+    counterclockwise: "反時計回りに 90° 回す（縦長）",
+  },
   soundBitrate: "音声のビットレート",
   sampleRate: "サンプリング周波数",
   channels: "チャンネル数",

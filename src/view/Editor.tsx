@@ -2,12 +2,15 @@
 // 直した中身は、少し待ってからアプリに渡す。使えるかは中核が決め、使えない点は欄の下に出す（画面では判断しない）。
 // 名前は打ち終えたときに渡す（名前を変えると配信キーを新しい名前の下へ移すため、打っている途中の名前では移さない）。
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EditApi, EditError, InputEdit, KeyAnswer, Problem, Screen, VenueFile, VenueOutput } from "../backend";
+import type { EditApi, EditError, InputEdit, KeyAnswer, Problem, Rotate, Screen, VenueFile, VenueOutput } from "../backend";
 import type { EditWords } from "../editText";
 import type { Lang, Words } from "../text";
 import { STAGE_H, STAGE_W, TopBar } from "./Board";
 import { CheckLine, KeyField, NumberField, SelectField, Segmented, TextField, type Option } from "./fields";
 import { LockButton, PillButton } from "./parts";
+
+/** 入力の向きの選び方（#40）。 */
+const ROTATES: readonly Rotate[] = ["none", "clockwise", "counterclockwise"];
 
 export type Pane = { kind: "input" } | { kind: "output"; id: string };
 
@@ -161,6 +164,7 @@ export function Editor({
     "video.fps",
     "video.bitrate_kbps",
     "video.keyframe_sec",
+    "video.rotate",
     "audio.bitrate_kbps",
     "audio.sample_rate",
     "audio.channels",
@@ -240,7 +244,8 @@ export function Editor({
       </p>
 
       {/* 右の欄 */}
-      <div className="absolute" style={{ left: PANE_X, top: 96, width: PANE_W, bottom: 16 }}>
+      {/* 問題が多いときは欄ごとに縦に流す（見本の 760 の高さに収まらない最悪の場合のため） */}
+      <div className="absolute overflow-y-auto" style={{ left: PANE_X, top: 96, width: PANE_W, bottom: 16 }}>
         {/* 部品の型として描かず、関数として呼ぶ（描くたびに作り直して、打っている欄から離れないように） */}
         {shownOutput === undefined ? inputPane() : outputPane(shownOutput, outputIndex(shownOutput.id))}
         {elsewhere.length > 0 && (
@@ -285,7 +290,8 @@ export function Editor({
     setPane({ kind: "output", id });
   }
 
-  function videoFields() {
+  /** 映像の欄。向き（#40）は入力の欄でだけ選ぶ（配信先の欄では、どの配信先にも同じ映像だと見せるだけ）。 */
+  function videoFields(withRotate: boolean) {
     const v = draft.video;
     const pictures = inputEdit?.pictures ?? [{ width: v.width, height: v.height, fps: v.fps, fps_label: v.fps }];
     const key = (w: number, h: number, f: string) => `${w}x${h}@${f}`;
@@ -302,6 +308,18 @@ export function Editor({
             if (p !== undefined) change({ ...latest.current, video: { ...latest.current.video, width: p.width, height: p.height, fps: p.fps } });
           }}
         />
+        {withRotate && (
+        <SelectField
+          label={ew.rotate}
+          value={v.rotate ?? "none"}
+          options={ROTATES.map((r) => ({ value: r, label: ew.rotateOptions[r] }))}
+          problem={problemAt("video.rotate")}
+          onChange={(value) => {
+            const r = ROTATES.find((x) => x === value);
+            if (r !== undefined) change({ ...latest.current, video: { ...latest.current.video, rotate: r } });
+          }}
+        />
+        )}
         <NumberField
           label={ew.bitrate}
           value={v.bitrate_kbps}
@@ -397,7 +415,7 @@ export function Editor({
           )}
         </div>
         <div className="grid grid-cols-3 gap-x-5">
-          {videoFields()}
+          {videoFields(true)}
           <NumberField
             label={ew.soundBitrate}
             value={draft.audio.bitrate_kbps}
@@ -469,7 +487,7 @@ export function Editor({
             onChange={(r) => set({ return_url: r === "" ? null : r })}
           />
         </div>
-        <div className="grid grid-cols-3 gap-x-5">{videoFields()}</div>
+        <div className="grid grid-cols-3 gap-x-5">{videoFields(false)}</div>
         <div className="-mt-2 flex items-center gap-4" style={{ minHeight: 44 }}>
           <p className="m-0 min-w-0 flex-1 text-[13px] leading-[18px] text-mute">{ew.usedForEvery}</p>
           <button
