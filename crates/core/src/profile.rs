@@ -3,7 +3,7 @@
 //! - 読むときは、だめな点を最初の1つで止めずにすべて集め、「どの項目が、なぜだめか」の一覧で返す。
 //! - 足りない項目を既定値で埋めない。知らない項目があるファイルも読まない（書き直すと消えてしまい、同じ意味にならないため）。
 //! - 配信キーは型に持たない。`key_ref` の名前だけを持つ。キーを書けそうな項目や URL は拒否する。
-//! - 二重化（`pair`）の中身は #17 で決める。それまでは `pair` があるファイルを拒否する（#5 で決定）。
+//! - 二重化（`pair`）の中身は #17 で決めた（[`read_pair`]）。LAN で送り合う作り（#18）ができるまでは、`pair` があるファイルを拒否する。
 //!
 //! 理由の一覧には、ファイルに書かれた値を入れない。URL にキーが紛れていても、エラー文から漏れないようにするため。
 
@@ -26,8 +26,8 @@ pub struct Profile {
     pub monitor: Monitor,
 }
 
-/// この PC の役割（設計書 6章・7.6）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// この PC の役割（設計書 6章・7.6）。二重化の知らせ（[`crate::pair::Notice`]）にも書く。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
     #[serde(rename = "main")]
     Main,
@@ -262,6 +262,44 @@ pub struct Monitor {
     pub watch: Option<String>,
 }
 
+/// 二重化（設計書 7.6、#17）。合言葉は配信キーと同じく鍵の保管場所に置き、ここには書かない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pair {
+    /// 相手の PC のアドレスとポート（`192.168.10.20:47100`）。LAN の中の IP アドレスだけ（名前は引かない）。
+    pub peer: String,
+    /// この PC が知らせを受け取るポート。
+    pub port: u16,
+    /// 知らせがこの秒数届かなければ、引き継ぐ理由とする。
+    pub lost_sec: u32,
+    /// メインのどの配信先も送れていない状態がこの秒数続けば、引き継ぐ理由とする。
+    pub failing_sec: u32,
+    /// 戻りの映像で確かめられないとき（戻りの URL がない、分からない）に引き継ぐか。
+    pub without_return: WithoutReturn,
+}
+
+/// 戻りの映像で確かめられないときの動き（設計書 7.6）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum WithoutReturn {
+    /// 引き継ぐ（LAN だけが切れていると、2台が同じキーへ送ることがある）。
+    #[serde(rename = "take_over")]
+    TakeOver,
+    /// 引き継がない（人が開始する）。
+    #[serde(rename = "stay")]
+    Stay,
+}
+
+impl WithoutReturn {
+    const NAMES: &'static [&'static str] = &["take_over", "stay"];
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "take_over" => Some(Self::TakeOver),
+            "stay" => Some(Self::Stay),
+            _ => None,
+        }
+    }
+}
+
 /// 小数のない数は整数で書く（`-24` を `-24.0` に書き換えない）。
 fn whole_as_integer<S: Serializer>(v: &f64, serializer: S) -> Result<S::Ok, S::Error> {
     // i32 の範囲なら f64 で正確に表せるので、整数にしても値は変わらない。
@@ -324,6 +362,10 @@ pub enum ProblemKind {
     BadPort,
     /// URL に配信キーや合言葉を書ける形（`user:pass@`、`streamid`、`passphrase`）がある。キーは鍵の保管場所へ。
     SecretInUrl,
+    /// 二重化の相手が「IP アドレス:ポート」の形で書かれていない（名前は引かない）。
+    BadPeer,
+    /// 二重化の相手が LAN の中のアドレスではない。
+    NotLan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -355,6 +397,34 @@ pub fn read(text: &str) -> Result<Profile, Vec<Problem>> {
     let mut r = Reader::default();
     let profile = r.profile(&json);
     match profile {
+        Some(p) if r.problems.is_empty() => Ok(p),
+        _ => {
+            debug_assert!(!r.problems.is_empty(), "読めなかったのに理由がない");
+            Err(r.problems)
+        }
+    }
+}
+
+/// 二重化の項目（`pair` の中身）だけを読む（#17）。
+///
+/// [`read`] は、LAN で知らせを送り合う作り（#18）ができるまで `pair` のあるファイルを読まない。
+/// 二重化が動かないのに、動くように見せないため。この関数は `pair` の中身の決まりを確かめるためのもの。
+pub fn read_pair(text: &str) -> Result<Pair, Vec<Problem>> {
+    let json: Json = match serde_json::from_str(text) {
+        Ok(json) => json,
+        Err(e) => {
+            return Err(vec![Problem {
+                path: String::new(),
+                kind: ProblemKind::NotJson {
+                    line: e.line(),
+                    column: e.column(),
+                },
+            }])
+        }
+    };
+    let mut r = Reader::default();
+    let pair = r.pair("pair", &json);
+    match pair {
         Some(p) if r.problems.is_empty() => Ok(p),
         _ => {
             debug_assert!(!r.problems.is_empty(), "読めなかったのに理由がない");
@@ -694,7 +764,13 @@ impl Reader {
             .required(&f, "monitor")
             .and_then(|(p, v)| self.monitor(&p, v));
         // 戻りを見る配信先は、書いてある配信先のどれか
-        if let (Some(outputs), Some(Monitor { watch: Some(id), .. })) = (&outputs, &monitor) {
+        if let (
+            Some(outputs),
+            Some(Monitor {
+                watch: Some(id), ..
+            }),
+        ) = (&outputs, &monitor)
+        {
             if !outputs.iter().any(|o| &o.id == id) {
                 self.problem("monitor.watch", ProblemKind::NoSuchOutput);
                 return None;
@@ -883,6 +959,45 @@ impl Reader {
         })
     }
 
+    fn pair(&mut self, path: &str, json: &Json) -> Option<Pair> {
+        let f = self.fields(
+            path,
+            json,
+            &["peer", "port", "lost_sec", "failing_sec", "without_return"],
+        )?;
+        let peer = self.text(&f, "peer").and_then(|s| match check_peer(&s) {
+            None => Some(s),
+            Some(kind) => {
+                self.problem(join(path, "peer"), kind);
+                None
+            }
+        });
+        let port = self
+            .positive(&f, "port")
+            .and_then(|n| match u16::try_from(n) {
+                Ok(p) => Some(p),
+                Err(_) => {
+                    self.problem(join(path, "port"), ProblemKind::BadPort);
+                    None
+                }
+            });
+        let lost_sec = self.positive(&f, "lost_sec");
+        let failing_sec = self.positive(&f, "failing_sec");
+        let without_return = self.one_of(
+            &f,
+            "without_return",
+            WithoutReturn::NAMES,
+            WithoutReturn::parse,
+        );
+        Some(Pair {
+            peer: peer?,
+            port: port?,
+            lost_sec: lost_sec?,
+            failing_sec: failing_sec?,
+            without_return: without_return?,
+        })
+    }
+
     fn monitor(&mut self, path: &str, json: &Json) -> Option<Monitor> {
         let f = self.fields(
             path,
@@ -1025,6 +1140,24 @@ fn check_stream_url(url: &str, protocol: Option<Protocol>) -> Vec<ProblemKind> {
 }
 
 /// 戻りの映像の URL。
+/// 二重化の相手のアドレス。使えなければ理由を返す。
+/// IP アドレスとポートだけを受け付ける（名前を引くと LAN の外へ問い合わせることがあるため）。
+/// LAN の中：IPv4 の 10/8・172.16/12・192.168/16・169.254/16、IPv6 の fc00::/7・fe80::/10。同じ PC（127/8、::1）も認める。
+fn check_peer(peer: &str) -> Option<ProblemKind> {
+    use std::net::{IpAddr, SocketAddr};
+    let Ok(addr) = peer.parse::<SocketAddr>() else {
+        return Some(ProblemKind::BadPeer);
+    };
+    if addr.port() == 0 {
+        return Some(ProblemKind::BadPort);
+    }
+    let lan = match addr.ip() {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+        IpAddr::V6(v6) => v6.is_unique_local() || v6.is_unicast_link_local() || v6.is_loopback(),
+    };
+    (!lan).then_some(ProblemKind::NotLan)
+}
+
 fn check_return_url(url: &str) -> Vec<ProblemKind> {
     let Some(parts) = split_url(url) else {
         return vec![ProblemKind::BadUrl];

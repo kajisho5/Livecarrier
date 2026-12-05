@@ -117,6 +117,8 @@ const PROBLEM_EN: Record<string, string> = {
   bad_port: "The port must be 1 to 65535.",
   secret_in_url: "Put the key in the Key field, not in the address.",
   no_such_output: "No destination has this id.",
+  bad_peer: "Write an IP address and port, like 192.168.10.20:47100.",
+  not_lan: "Use an address inside this LAN, like 192.168.10.20:47100.",
 };
 
 const PROBLEM_JA: Record<string, string> = {
@@ -138,6 +140,8 @@ const PROBLEM_JA: Record<string, string> = {
   bad_port: "ポートは 1〜65535 の数にしてください。",
   secret_in_url: "キーは宛先に書かず、キーの欄に入れてください。",
   no_such_output: "この id の配信先がありません。",
+  bad_peer: "192.168.10.20:47100 のように、IP アドレスとポートで書いてください。",
+  not_lan: "192.168.10.20:47100 のように、LAN の中のアドレスにしてください。",
 };
 
 const KEY_PROBLEM_EN: Record<string, string> = {
