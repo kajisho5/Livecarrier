@@ -358,6 +358,18 @@ jobs:
             --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
             --target ${{ matrix.target }} \
             --out build/congestion-e2e
+      - name: Take over from the main PC on the same PC
+        # #18：同じ PC で送出役を2つ（メインと待機のバックアップ）動かし、ループバックで知らせを送り合う。
+        # 人が止めたときは引き継がないこと、メインが落ちたら引き継ぐこと、メインへ戻せること、記録に残ることを確かめる
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          ${{ matrix.py }} scripts/verify/pair_e2e.py \
+            --sender "target/release/livecarrier-sender$EXT" \
+            --standin "target/release/examples/window_standin$EXT" \
+            --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
+            --target ${{ matrix.target }} \
+            --out build/pair-e2e
       - name: Save, read and delete a stream key in the OS key store
         env:
           EXT: ${{ matrix.ext }}
@@ -390,6 +402,7 @@ jobs:
           { echo; echo '### 縦型（#40）'; cat build/sender-e2e/rotate.txt; cat build/vertical-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
           { echo; echo '### 送っている映像の監視（#14）'; cat build/monitor-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
           { echo; echo '### 戻りの映像の監視（#15）'; cat build/return-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
+          { echo; echo '### 二重化（#18）'; cat build/pair-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -401,6 +414,7 @@ jobs:
             build/vertical-e2e
             build/monitor-e2e
             build/return-e2e
+            build/pair-e2e
             build/soak-short
           if-no-files-found: error
 

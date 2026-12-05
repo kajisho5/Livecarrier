@@ -126,10 +126,24 @@ pub fn socket_path(runtime_dir: &Path) -> PathBuf {
 /// 窓とつなぐ名前付きパイプの名前。いまの利用者の SID を入れて、利用者ごとに分ける。
 #[cfg(windows)]
 pub fn pipe_name() -> io::Result<String> {
-    Ok(format!(
+    let name = format!(
         r"\\.\pipe\{APP_ID}.sender.{}",
         crate::win::current_user_sid()?
-    ))
+    );
+    Ok(name + &test_instance())
+}
+
+/// 自動確認だけで使う：同じ PC で送出役を2つ動かすとき（#18 の二重化の確認）、環境変数 `LIVECARRIER_TEST_INSTANCE`
+/// （英数字だけ）をパイプの名前の後ろに付けて分ける。アプリ（test-keys を付けない組み立て）は読まない。
+#[cfg(windows)]
+fn test_instance() -> String {
+    #[cfg(feature = "test-keys")]
+    if let Ok(v) = std::env::var("LIVECARRIER_TEST_INSTANCE") {
+        if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return format!(".{v}");
+        }
+    }
+    String::new()
 }
 
 /// 送出役の記録のファイル。
