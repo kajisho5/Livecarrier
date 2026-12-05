@@ -241,6 +241,7 @@ class Run(e2e.Run):
 
         # P9 メインへ戻す
         t = self.now()
+        b_starts = self.b_rx.starts
         handed = None
         for _ in range(10):
             b.command("hand_back")
@@ -250,8 +251,11 @@ class Run(e2e.Run):
         standing = self.wait_state(b, t, lambda p: not p["active"] and p["standby"]
                                    and (p["pair"] or {}).get("kind") in ("seen", "unseen"), 30)
         # 止めるときの FFmpeg は、送り残しを送ってから終わる（Windows の CI では 3 秒ほどかかった）。
-        # 送出役が FFmpeg の終わりを見届けて「stopped」と書いてから、届かなくなったかを見る
+        # 送出役が FFmpeg の終わりを見届けて「stopped」と書いたかを見る
         stopped = self.wait_for(lambda: self.stopped_after_hand_back(self.backup), 30)
+        # 受け口 B の FFmpeg は、つながりが切れたと知って終わるときに、手元に残していたコマを書き出す
+        # （Windows の CI で 2 コマ）。それを「届いた」と数えないよう、受け口 B が立て直されてから見る
+        rx_restarted = self.wait_for(lambda: self.b_rx.starts > b_starts, 30)
         time.sleep(1)
         quiet_from = self.now()
         time.sleep(4)
@@ -260,8 +264,9 @@ class Run(e2e.Run):
         # 戻したあと、窓が始め直しを頼まない（引き継いだ送出は窓が送りたいものではない）
         resent = sum("Resent" in x for x in b.since(t))
         self.step("P9 the backup hands back, stops sending and stands by again",
-                  bool(handed and standing and stopped and not_told) and b_quiet and resent == 0,
+                  bool(handed and standing and stopped and rx_restarted and not_told) and b_quiet and resent == 0,
                   seconds=round(self.now() - t, 1), standing=bool(standing), ffmpeg_ended=bool(stopped),
+                  receiver_b_ended=bool(rx_restarted),
                   main_not_told=bool(not_told), b_quiet=b_quiet, start_resent=resent)
 
         # P11 片付け（P10 は送出役が記録を書き終えてから、最後に見る）
