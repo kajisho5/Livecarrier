@@ -81,7 +81,16 @@ for (const [scene, lang, extra] of SHOTS) {
           overlap.push(`overlap: ${boxes[i].t} / ${boxes[j].t}`);
       }
     const outside = boxes.filter((b) => b.r.right > 1200 || b.r.bottom > 760 || b.r.left < 0).map((b) => `outside: ${b.t}`);
-    return [...spill, ...overlap, ...outside];
+    // 押す物の真ん中を、ほかの要素が覆っていないか（覆われていると押せない）
+    const covered = [...document.querySelectorAll("#root button, #root input, #root select")]
+      .map((e) => ({ e, r: visible(e) }))
+      .filter(({ r }) => r.width > 0 && r.height > 0)
+      .filter(({ e, r }) => {
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return top !== null && top !== e && !e.contains(top) && !(e.labels && [...e.labels].some((l) => l.contains(top)));
+      })
+      .map(({ e }) => `covered: ${(e.getAttribute("aria-label") ?? e.textContent ?? e.tagName).slice(0, 30)}`);
+    return [...spill, ...overlap, ...outside, ...covered];
   });
   problems += found.length;
   const file = join(out, `${scene}-${lang}${extra ? "-" + extra.replace(/=1$/, "").replace(/=/g, "_").replace(/&/g, "-") : ""}.png`);
@@ -89,5 +98,5 @@ for (const [scene, lang, extra] of SHOTS) {
   console.log(`${file}${found.length ? "\n  " + found.join("\n  ") : ""}`);
 }
 await browser.close();
-console.log(problems === 0 ? "no spilled or overlapping text" : `${problems} problem(s)`);
+console.log(problems === 0 ? "no spilled or overlapping text, no covered controls" : `${problems} problem(s)`);
 process.exit(problems === 0 ? 0 : 1);

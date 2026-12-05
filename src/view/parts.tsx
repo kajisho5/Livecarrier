@@ -172,7 +172,7 @@ function useHold(done: () => void) {
   };
 }
 
-/** 押し続けて効く横長の押す物（44px、輪郭だけ）。押し続けているあいだ、地が左から 1 秒で満ちる（#18、見本 L4 の「長押しでメインへ戻す」）。 */
+/** 押し続けて効く横長の押す物（44px、輪郭だけ）。押し続けているあいだ、地が左から 1 秒で満ちる（マウスを乗せたときの地より明るい色。#18、見本 L4 の「長押しでメインへ戻す」）。 */
 export function HoldPillButton({ label, onPress }: { label: string; onPress: () => void }) {
   const hold = useHold(onPress);
   return (
@@ -184,7 +184,7 @@ export function HoldPillButton({ label, onPress }: { label: string; onPress: () 
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 origin-left bg-raised"
+        className="pointer-events-none absolute inset-0 origin-left bg-faint"
         style={{
           transform: `scaleX(${hold.holding ? 1 : 0})`,
           transition: hold.holding ? `transform ${HOLD_MS}ms linear` : "none",

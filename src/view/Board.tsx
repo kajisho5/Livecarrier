@@ -412,7 +412,7 @@ function Tree({ s, ys }: { s: Screen; ys: number[] }) {
   // 動いていない線を先に描き、流れている線を上に重ねる
   const order = (l: string) => (l === "idle" ? 0 : 1);
   return (
-    <svg className="absolute left-0 top-0" width={STAGE_W} height={STAGE_H} aria-hidden="true">
+    <svg className="absolute left-0 top-0" width={STAGE_W} height={STAGE_H} aria-hidden="true" style={{ pointerEvents: "none" }}>
       {s.rows.length > 0 && (
         <path d={`M${STUB_X} ${JOIN_Y}H${TRUNK_X}`} fill="none" {...lineStyle(s.trunk)} />
       )}
