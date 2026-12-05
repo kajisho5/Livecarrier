@@ -2,7 +2,8 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "resources": {
-      "infoplist/**": "./"
+      "infoplist/en.lproj/InfoPlist.strings": "en.lproj/InfoPlist.strings",
+      "infoplist/ja.lproj/InfoPlist.strings": "ja.lproj/InfoPlist.strings"
     },
     "macOS": {
       "entitlements": "Entitlements.plist"
