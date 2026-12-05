@@ -548,12 +548,7 @@ fn input_view(p: &Profile) -> InputView {
 }
 
 fn return_view(p: &Profile) -> ReturnView {
-    enabled_outputs(p)
-        .into_iter()
-        .find(|o| o.return_url.is_some())
-        .map_or(ReturnView::NotSet, |o| ReturnView::From {
-            label: o.label.clone(),
-        })
+    crate::detect::target(p).map_or(ReturnView::NotSet, |t| ReturnView::From { label: t.label })
 }
 
 /// コマの速さを、小数第2位までの短い形にする（`60000/1001` → `59.94`、`30` → `30`）。

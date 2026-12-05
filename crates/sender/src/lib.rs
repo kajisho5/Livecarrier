@@ -9,7 +9,7 @@
 //! - 現場ファイルの保存（[`save`]、#47）は窓が使う。途中で落ちても前の中身か新しい中身のどちらかが残る
 //! - 本番の記録（[`record`]、#13）は送出役が書く。書けなくても送出は止めない
 //! - 機器の一覧（[`devices`]）と圧縮の部品を選ぶこと（[`encoders`]）は窓が使う。送出役の処理の中では動かさない（#9・#11）
-//! - 送っている映像の監視（[`monitor`]、#14）も窓が使う。送出役は監視の口を知らせるだけで、監視の処理には触れない
+//! - 送っている映像の監視（[`monitor`]、#14）と戻りの映像の監視（[`return_watch`]、#15）も窓が使う。送出役は監視の口を知らせるだけで、監視の処理には触れない
 
 pub mod awake;
 pub mod client;
@@ -17,6 +17,7 @@ pub mod devices;
 pub mod encoders;
 pub mod monitor;
 pub mod paths;
+pub mod return_watch;
 pub mod save;
 pub mod transport;
 pub mod trial;
@@ -27,6 +28,7 @@ pub mod hash;
 pub mod keys;
 mod once;
 pub mod record;
+mod watch;
 
 #[cfg(unix)]
 pub mod guard;

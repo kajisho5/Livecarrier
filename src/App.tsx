@@ -7,6 +7,8 @@ import {
   newVenue,
   openVenue,
   RECORD_API,
+  returnImage,
+  returnView,
   screen,
   startAll,
   startOutput,
@@ -16,6 +18,7 @@ import {
   type EditError,
   type OrderError,
   type OutPicture,
+  type ReturnPicture,
   type Screen,
   type VenueFile,
 } from "./backend";
@@ -31,11 +34,20 @@ import { Stage } from "./view/Stage";
 const POLL_MS = 500;
 
 const NO_PICTURE: OutPicture = { state: "off", url: null, left_db: null, right_db: null };
+const NO_RETURN: ReturnPicture = { state: "off", url: null, findings: [] };
 
-/** 送っている映像の監視（#14）。0.5 秒ごとに様子を受け取り、画像の番号が変わったときだけ画像を受け取る。
- * 画像を出さない様子になったら、前の画像はすぐ消す（古い画像を出し続けない。設計書 8.5）。 */
-function useOutPicture(): OutPicture {
-  const [picture, setPicture] = useState<OutPicture>(NO_PICTURE);
+/** 監視の絵（送っている映像 #14、戻りの映像 #15）。0.5 秒ごとに様子を受け取り、画像の番号が変わったときだけ画像を受け取る。
+ * 画像を出さない様子になったら、前の画像はすぐ消す（古い画像を出し続けない。設計書 8.5）。
+ * 窓から受け取れないときは `failed` を出す（監視が動いていないものとして出し、古い画像は出さない）。 */
+function usePolledPicture<V extends { image: number | null }, P>(
+  name: string,
+  view: () => Promise<V>,
+  image: () => Promise<ArrayBuffer>,
+  picture: (v: V, url: string | null) => P,
+  off: P,
+  failed: (p: P) => P,
+): P {
+  const [shownPicture, setPicture] = useState<P>(off);
   useEffect(() => {
     let alive = true;
     let timer: number | undefined;
@@ -46,23 +58,22 @@ function useOutPicture(): OutPicture {
     };
     const tick = async () => {
       try {
-        const v = await monitorView();
+        const v = await view();
         if (!alive) return;
         if (v.image === null) {
           drop();
         } else if (shown?.n !== v.image) {
-          const bytes = await monitorImage();
+          const bytes = await image();
           if (!alive) return;
           drop();
           if (bytes.byteLength > 0) shown = { n: v.image, url: URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" })) };
         }
-        setPicture({ state: v.state, url: shown?.url ?? null, left_db: v.left_db, right_db: v.right_db });
+        setPicture(picture(v, shown?.url ?? null));
       } catch (error: unknown) {
-        // 窓から受け取れないときは、監視が動いていないものとして出す（古い画像は出さない）
-        console.error("monitor:", error);
+        console.error(`${name}:`, error);
         if (!alive) return;
         drop();
-        setPicture((p) => (p.state === "off" ? NO_PICTURE : { ...NO_PICTURE, state: "stopped" }));
+        setPicture(failed);
       }
       if (alive) timer = window.setTimeout(() => void tick(), POLL_MS);
     };
@@ -72,8 +83,31 @@ function useOutPicture(): OutPicture {
       window.clearTimeout(timer);
       drop();
     };
+    // 受け取り方は描き直しで変えない（呼ぶ側は決まった関数を渡す）
   }, []);
-  return picture;
+  return shownPicture;
+}
+
+function useOutPicture(): OutPicture {
+  return usePolledPicture(
+    "monitor",
+    monitorView,
+    monitorImage,
+    (v, url) => ({ state: v.state, url, left_db: v.left_db, right_db: v.right_db }),
+    NO_PICTURE,
+    (p) => (p.state === "off" ? NO_PICTURE : { ...NO_PICTURE, state: "stopped" }),
+  );
+}
+
+function useReturnPicture(): ReturnPicture {
+  return usePolledPicture(
+    "return",
+    returnView,
+    returnImage,
+    (v, url) => ({ state: v.state, url, findings: v.findings }),
+    NO_RETURN,
+    (p) => (p.state === "off" ? NO_RETURN : { ...NO_RETURN, state: "stopped" }),
+  );
 }
 
 // 送出の画面（#11）。状態は 0.5 秒ごとにアプリから受け取り、そのまま描く。
@@ -91,6 +125,7 @@ export function App() {
   const [editing, setEditing] = useState<VenueFile | null>(null);
   const announced = useRef(false);
   const picture = useOutPicture();
+  const returnPicture = useReturnPicture();
 
   useEffect(() => {
     let alive = true;
@@ -215,7 +250,7 @@ export function App() {
             }}
           />
         ) : (
-          <Board s={s} lang={lang} words={words} ew={ew} notice={notice} opening={opening} on={on} recordLabel={rw.open} picture={picture} />
+          <Board s={s} lang={lang} words={words} ew={ew} notice={notice} opening={opening} on={on} recordLabel={rw.open} picture={picture} returnPicture={returnPicture} />
         )}
       </Stage>
     </main>

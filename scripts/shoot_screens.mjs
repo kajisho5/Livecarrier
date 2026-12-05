@@ -30,6 +30,9 @@ const SHOTS = [
   ["congested", "en"], ["congested", "ja"], ["congested_six", "ja"],
   ["fallback_switched", "en"], ["fallback_switched", "ja"], ["fallback_failing", "en"], ["fallback_failing", "ja"], ["fallback_failing", "ja", "notice=1"],
   ["L2", "ja"], ["L2", "en", "monitor=starting"], ["L2", "ja", "monitor=stopped"], ["L2", "en", "monitor=stopped"], ["vertical", "ja", "monitor=stopped"],
+  ["L2", "en", "return=frozen"], ["L2", "ja", "return=frozen"], ["L2", "en", "return=worst"], ["L2", "ja", "return=worst"],
+  ["L2", "en", "return=not_receiving"], ["L2", "ja", "return=not_receiving"], ["L2", "ja", "return=waiting"],
+  ["L2", "en", "return=starting"], ["L2", "ja", "return=stopped"], ["no_return", "ja"],
   ["L7", "en"], ["L7", "ja"], ["L7_done", "en"], ["L7_done", "ja"], ["L7_empty", "en"], ["L7_worst", "en"], ["L7_worst", "ja"],
 ];
 
