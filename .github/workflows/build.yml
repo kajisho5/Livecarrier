@@ -50,6 +50,18 @@ jobs:
       - run: npm ci
       - name: Type-check and build the window
         run: npm run build
+      # #20：リリースに並べる FFmpeg のソース・組み立ての設定・ライセンスの文を、毎回集められるかを確かめる
+      - name: Collect the FFmpeg sources for the release
+        run: scripts/release/ffmpeg_sources.sh build/third-party
+      # #20：アプリに埋め込むライセンスの文が、いまの部品と同じか（部品を変えたら作り直す）
+      - name: Check that the license notices are up to date
+        run: |
+          cargo fetch --locked
+          python3 -m zipfile -e build/third-party/ffmpeg-*-build-info.zip build/third-party/info
+          info=$(ls -d build/third-party/info/ffmpeg-*-build-info)
+          python3 scripts/release/notices.py \
+            --ffmpeg-licenses "$info/windows-x86_64/licenses" "$info/macos-arm64/licenses" \
+            --check src-tauri/THIRD-PARTY-NOTICES.txt
 
   app:
     name: Build the ${{ matrix.name }} app
@@ -699,11 +711,22 @@ jobs:
               echo
               cat "$f"
             done
+            echo
+            echo "## 同梱の部品のソースとライセンス"
+            echo
+            echo "- アプリの中の「ライセンス」（現場ファイルを開く画面と、現場の編集の左下）に、一緒に配る部品のライセンスの文をまとめてある"
+            echo "- \`ffmpeg-*.tar.xz\`（と署名 \`.asc\`、署名した鍵 \`ffmpeg-devel.asc\`）：同梱の FFmpeg の組み立てに使ったソース（FFmpeg の公式のもの）"
+            echo "- \`ffmpeg-*-build-info.zip\`：Windows と macOS の FFmpeg の組み立ての設定（configure の行）とライセンスの文"
+            echo "- \`srt-*.tar.gz\`：FFmpeg に組み込んだ libsrt（MPL-2.0）のソース"
+            echo "- \`THIRD-PARTY-SHA256SUMS.txt\`：上のファイルの SHA-256"
+            echo "- FFmpeg は LGPL 2.1 以降で組み立てた。Livecarrier は FFmpeg プロジェクトのものではない"
           } >"$body"
           # 1.0 より前は試作として出す
           flag=""
           case "$VERSION" in 0.*) flag="--prerelease" ;; esac
           # 名前は Tauri が付ける形にそろえる
           mv signed/*.dmg "artifacts/Livecarrier_${VERSION}_aarch64.dmg"
+          # #20：同梱の FFmpeg のソース・組み立ての設定・ライセンスの文と、libsrt のソースを並べる
+          scripts/release/ffmpeg_sources.sh artifacts
           ls -la artifacts
           gh release create "v$VERSION" artifacts/* --target "$GITHUB_SHA" --title "Livecarrier $VERSION" --notes-file "$body" $flag

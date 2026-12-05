@@ -288,3 +288,12 @@ export function RecordButton({ label, onPress }: { label: string; onPress: () =>
     </button>
   );
 }
+
+/** ライセンスの文を開く、文字だけの押す物（#20）。 */
+export function LicensesLink({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <button type="button" onClick={onPress} className="mt-[10px] h-11 text-[13px] text-mute underline decoration-faint underline-offset-4 hover:text-ink">
+      {label}
+    </button>
+  );
+}

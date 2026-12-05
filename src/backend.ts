@@ -267,6 +267,11 @@ export type VenuePair = {
 /** 二重化の合言葉を置く名前（中核の `pair::PASSPHRASE_REF`）。 */
 export const PASSPHRASE_REF = "@pair";
 
+/** アプリと一緒に配る部品のライセンスの文（#20）。 */
+export function notices(): Promise<string> {
+  return invoke<string>("notices");
+}
+
 /** 監視の設定（#16、設計書 8.4）。`watch` は戻りを見る配信先の id（なければ戻りの URL がある最初の配信先）。 */
 export type VenueMonitor = {
   silence_sec: number | string;

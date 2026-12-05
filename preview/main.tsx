@@ -30,6 +30,8 @@ import { RECORD_WORDS } from "../src/recordText";
 import { WORDS, type Lang } from "../src/text";
 import { Board, type Opening } from "../src/view/Board";
 import { Editor, type Pane } from "../src/view/Editor";
+import { Licenses } from "../src/view/Licenses";
+import NOTICES from "../src-tauri/THIRD-PARTY-NOTICES.txt?raw";
 import { Record } from "../src/view/Record";
 import "../src/index.css";
 import outSample from "./out-sample.jpg";
@@ -645,7 +647,15 @@ const noop = () => {};
 const root = createRoot(document.getElementById("root")!);
 const ew = EDIT_WORDS[lang];
 
-if (sceneName in RECORD_SCENES) {
+if (sceneName === "licenses" || sceneName === "licenses_failed") {
+  // ライセンスの文（#20）。本物の文をそのまま出す
+  const load = sceneName === "licenses" ? () => Promise.resolve(NOTICES) : () => Promise.reject(new Error("unreadable"));
+  root.render(
+    <StrictMode>
+      <Licenses lang={lang} ew={ew} venue={lang === "ja" ? "サンプル会場A" : "Sample Venue A"} small={WORDS[lang].topSmall({ kind: "ready" })} load={load} onBack={noop} />
+    </StrictMode>,
+  );
+} else if (sceneName in RECORD_SCENES) {
   const r = RECORD_SCENES[sceneName]();
   if (lang === "ja" && r.reply.view.profile_name === "Sample Venue A") r.reply.view.profile_name = "サンプル会場A";
   const api: RecordApi = {
@@ -684,7 +694,7 @@ if (sceneName in RECORD_SCENES) {
   };
   root.render(
     <StrictMode>
-      <Editor s={s} initial={e.v} lang={lang} words={WORDS[lang]} ew={ew} api={api} onDone={noop} first={e.first} shownProblems={e.problems} />
+      <Editor s={s} initial={e.v} lang={lang} words={WORDS[lang]} ew={ew} api={api} onDone={noop} first={e.first} shownProblems={e.problems} onLicenses={noop} />
     </StrictMode>,
   );
 } else {
@@ -769,7 +779,7 @@ if (sceneName in RECORD_SCENES) {
         ew={ew}
         notice={notice}
         opening={opening}
-        on={{ startAll: noop, standby: noop, stopStandby: noop, handBack: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop, acknowledge: noop }}
+        on={{ startAll: noop, standby: noop, stopStandby: noop, handBack: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop, acknowledge: noop, licenses: noop }}
         recordLabel={RECORD_WORDS[lang].open}
         picture={picture}
         returnPicture={returnPicture}

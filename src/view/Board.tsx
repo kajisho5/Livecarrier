@@ -5,7 +5,7 @@ import { ENCODER_LABEL, type OutPicture, type ReturnPicture, type Row, type Scre
 import type { EditWords } from "../editText";
 import { kbpsNumber, type Lang, type Words } from "../text";
 import { CheckLine } from "./fields";
-import { AwakeMark, HoldPillButton, LockButton, lineStyle, MarkGlyph, PillButton, RecordButton, RoundButton, troubleColor } from "./parts";
+import { AwakeMark, HoldPillButton, LicensesLink, LockButton, lineStyle, MarkGlyph, PillButton, RecordButton, RoundButton, troubleColor } from "./parts";
 import symbol from "../../assets/logo/symbol-white.svg";
 
 export const STAGE_W = 1200;
@@ -73,6 +73,8 @@ export type Handlers = {
   acknowledge(): void;
   /** 本番の記録を開く（L7、#13）。 */
   record(): void;
+  /** ライセンスの文を開く（L9、#20）。 */
+  licenses(): void;
 };
 
 /** 現場ファイルを開いた結果の文（L9 の押す物の下）。開けたら出さない。 */
@@ -295,6 +297,7 @@ function OpenPanel({ ew, opening, on }: { ew: EditWords; opening: Opening; on: H
       <p className="m-0 mt-[33px] text-[13px] leading-[20px] text-mute" style={{ width: 380 }}>
         {ew.keysNote}
       </p>
+      <LicensesLink label={ew.licenses} onPress={on.licenses} />
     </div>
   );
 }

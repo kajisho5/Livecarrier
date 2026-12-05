@@ -651,6 +651,12 @@ enum Exported {
     Cancelled,
 }
 
+/// アプリと一緒に配る部品のライセンスの文（#20）。`scripts/release/notices.py` が作り、組み立てのときにアプリへ埋め込む。
+#[tauri::command]
+fn notices() -> &'static str {
+    include_str!("../THIRD-PARTY-NOTICES.txt")
+}
+
 /// 記録を CSV に書き出す。表の見出しと文は画面の言葉で受け取る。場所は OS の保存の窓で選ぶ。
 #[tauri::command]
 async fn save_record_csv(
@@ -1431,6 +1437,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             app_info,
+            notices,
             window_ready,
             list_devices,
             save_key,

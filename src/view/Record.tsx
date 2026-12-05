@@ -280,7 +280,7 @@ function RowLines({ r, y }: { r: RecordRow; y: number }) {
 }
 
 /** 送出の画面に戻る丸い押す物（44px、輪郭だけ）。 */
-function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
+export function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <button
       type="button"

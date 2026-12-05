@@ -788,6 +788,11 @@ docs             設計書、検証の記録、リリースノート
 - 配信先の確認表：配信先ごと・送り方ごとに送れたかを記録し、説明書と README に載せる。確かめていない欄は「未確認」と書く（#37）。縦長（1080×1920）を受け付けるかの欄も設ける（#40）。
 - 「確かめたこと」と「確かめていないこと」をリリースノートに分けて書く。
 - Mac の署名と公証：main に入るたびと、このリポジトリの中から出したプルリクエストのたびに、kajisho5/runway の手順で Developer ID の署名と Apple の公証を通す。通したアプリはブラウザで落としたものとして印を付けて開き、起動すること、送出役につながること、同梱の FFmpeg が映像を圧縮できること、送出役が同梱の FFmpeg の指紋の照合を通ることを確かめる。リリースに載せる Mac のアプリはこれを通したものだけにする（#20）。
+- ライセンスの表示と、リリースに並べるソース（#20 の一部、2026-12-05 に自動で承認）
+  - アプリの中：一緒に配る部品（Rust の部品、画面の部品と書体、同梱の FFmpeg とその部品）の名前・バージョン・ライセンスと、部品に入っているライセンスの文を `src-tauri/THIRD-PARTY-NOTICES.txt` にまとめ、組み立てのときにアプリへ埋め込む。「ライセンス」の画面で読む（入口は現場ファイルを開く画面と、現場の編集の左下。送出の画面には置かない）
+  - まとめるのは `scripts/release/notices.py`（Python の標準ライブラリだけ）。Rust は Windows と macOS の分を、窓と送出役からふつうの依存だけたどる（組み立てのときだけ使う部品は配らないので入れない）。画面は package.json の dependencies とその先。同じ文は1回だけ書く。部品の中にライセンスの文がないものは、ライセンスと文のある場所を書く
+  - CI で毎回作り直し、置いてあるものと違えば失敗にする（部品を変えたら作り直してコミットする）
+  - リリース：同梱の FFmpeg のソースと署名、組み立ての設定（configure の行）とライセンスの文（`ffmpeg-*-build-info.zip`）、libsrt のソース（MPL-2.0）を、アプリと同じリリースに並べる（`scripts/release/ffmpeg_sources.sh`）。FFmpeg のものは「長く置く場所」のリリースから取り、SHA-256 を照らす。集められるかは CI で毎回確かめる
 - Mac のカメラとマイクの許可（#58、2026-12-05 に自動で承認）：キャプチャ機器を開くのは、送出役が起動する同梱の FFmpeg。許可を求めるときの説明文を `src-tauri/Info.plist`（英語）と `src-tauri/infoplist/<言葉>.lproj/InfoPlist.strings`（英語・日本語）に置く。強めた実行環境（Hardened Runtime）ではカメラとマイクの権限（`com.apple.security.device.camera`・`com.apple.security.device.audio-input`）が要るので、`src-tauri/Entitlements.plist` をアプリ本体と FFmpeg に付ける。機器を開かない送出役には付けない。公証を通したアプリで、説明文と権限が入っていることを確かめる。許可の画面がどう出るか、許可しなかったときに FFmpeg が何を出すかは実機で確かめる（#19）
   - 根拠：Apple の文書（2026-12-05 確認）。権限は「Hardened Runtime を有効にし、Resource Access の Camera・Audio Input を選ぶ」もので、「実行ファイルにだけ付ける」。https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.camera 、https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input 、https://developer.apple.com/documentation/security/hardened-runtime 。説明文の置き方は Tauri の文書（https://v2.tauri.app/distribute/macos-application-bundle/ 、2026-12-05 確認）
 

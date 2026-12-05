@@ -10,6 +10,11 @@ export type EditWords = {
   openButton: string;
   newButton: string;
   keysNote: string;
+  /** ライセンスの文を見る（#20）。 */
+  licenses: string;
+  licensesBack: string;
+  licensesLoading: string;
+  licensesFailed: string;
   noInputYet: string;
   newVenueName: string;
   opened(r: OpenResult): string | null;
@@ -195,6 +200,10 @@ const EN: EditWords = {
   openButton: "Open a venue file",
   newButton: "Make a new one",
   keysNote: "Keys stay in this PC's keychain. A saved venue file never contains them unless you choose to include them.",
+  licenses: "Licenses",
+  licensesBack: "Back",
+  licensesLoading: "Loading the licenses.",
+  licensesFailed: "The licenses could not be read.",
   noInputYet: "No input yet",
   newVenueName: "New venue",
   opened: (r) => {
@@ -419,6 +428,10 @@ const JA: EditWords = {
   openButton: "現場ファイルを開く",
   newButton: "新しく作る",
   keysNote: "キーはこのPCの鍵の保管場所に置きます。保存した現場ファイルには含めると選んだときのほかは入りません。",
+  licenses: "ライセンス",
+  licensesBack: "戻る",
+  licensesLoading: "ライセンスを読み込んでいます。",
+  licensesFailed: "ライセンスを読み込めませんでした。",
   noInputYet: "まだ入力がありません",
   newVenueName: "新しい現場",
   opened: (r) => {

@@ -39,6 +39,7 @@ const SHOTS = [
   ["monitor_problems", "en"], ["monitor_problems", "ja"], ["monitor_worst", "en"], ["monitor_worst", "ja"],
   ["edit_pair_off", "en"], ["edit_pair_off", "ja"], ["edit_pair_standby", "en"], ["edit_pair_standby", "ja"],
   ["edit_pair_problems", "en"], ["edit_pair_problems", "ja"], ["edit_pair_worst", "en"], ["edit_pair_worst", "ja"],
+  ["licenses", "en"], ["licenses", "ja"], ["licenses_failed", "ja"],
   ["L7", "en"], ["L7", "ja"], ["L7_done", "en"], ["L7_done", "ja"], ["L7_empty", "en"], ["L7_worst", "en"], ["L7_worst", "ja"],
   ["L4", "en"], ["L4", "ja"], ["took_over_failing", "en"], ["took_over_failing", "ja"],
   ["standby_ready", "en"], ["standby_ready", "ja"], ["standby_seen", "en"], ["standby_seen", "ja"],

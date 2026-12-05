@@ -8,7 +8,7 @@ import type { EditWords } from "../editText";
 import type { Lang, Words } from "../text";
 import { STAGE_H, STAGE_W, TopBar } from "./Board";
 import { CheckLine, KeyField, NumberField, SelectField, Segmented, TextField, type Option } from "./fields";
-import { LockButton, PillButton } from "./parts";
+import { LicensesLink, LockButton, PillButton } from "./parts";
 
 /** 入力の向きの選び方（#40）。 */
 const ROTATES: readonly Rotate[] = ["none", "clockwise", "counterclockwise"];
@@ -49,6 +49,7 @@ export function Editor({
   onDone,
   first = { kind: "input" },
   shownProblems = [],
+  onLicenses,
 }: {
   s: Screen;
   initial: VenueFile;
@@ -61,6 +62,8 @@ export function Editor({
   first?: Pane;
   /** はじめから出す使えない点（撮影用の見本で、使えない点の出方を撮るため）。 */
   shownProblems?: Problem[];
+  /** ライセンスの文を開く（#20）。 */
+  onLicenses?: () => void;
 }) {
   const [draft, setDraft] = useState<VenueFile>(initial);
   const [applied, setApplied] = useState<VenueFile>(initial);
@@ -261,9 +264,10 @@ export function Editor({
       {branchShown && (
         <div className="absolute bg-ink" style={{ left: BRANCH_X, top: branchY - 1.5, width: PANE_X - 16 - BRANCH_X, height: 3 }} aria-hidden="true" />
       )}
-      <p className="absolute m-0 text-[13px] leading-[20px] text-mute" style={{ left: LIST_X, top: NOTE_TOP, width: 300 }}>
-        {ew.keysNote}
-      </p>
+      <div className="absolute" style={{ left: LIST_X, top: NOTE_TOP, width: 300 }}>
+        <p className="m-0 text-[13px] leading-[20px] text-mute">{ew.keysNote}</p>
+        {onLicenses !== undefined && <LicensesLink label={ew.licenses} onPress={onLicenses} />}
+      </div>
 
       {/* 右の欄 */}
       {/* 問題が多いときは欄ごとに縦に流す（見本の 760 の高さに収まらない最悪の場合のため） */}
