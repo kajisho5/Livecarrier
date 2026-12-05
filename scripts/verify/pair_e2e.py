@@ -15,7 +15,8 @@
   P6 バックアップが引き継ぎ、受け口 B に届く。引き継いだことと、その時刻（壁の時計）が状態に出る
   P7 メインが見えないあいだは、メインへ戻せない
   P8 メインを始め直すと、メインは「バックアップが引き継いだ」と知る
-  P9 バックアップをメインへ戻す。バックアップは送るのをやめ、また待機する。受け口 B に届かなくなる
+  P9 バックアップをメインへ戻す。バックアップは送るのをやめ、また待機する。FFmpeg が終わったあと、受け口 B に届かない。
+     窓（の代わり）が始め直しを頼まない
   P10 バックアップの記録に「待機を始めた」「引き継いだ」「メインへ戻した」があり、メインの記録に「バックアップが引き継いだ」がある
   P11 片付け：両方を止め、FFmpeg が残らない
 最後に、試験用の配信キー（合言葉）が窓の代わりの出力と送出役の記録・本番の記録に平文で出ていないことを確かめる。
@@ -133,6 +134,15 @@ class Run(e2e.Run):
     def said(self, w: Standin, since: float, pattern: str, seconds: float) -> str | None:
         return self.wait_for(lambda: next((x for x in w.since(since) if pattern in x), None), seconds)
 
+    def stopped_after_hand_back(self, side: Side) -> bool:
+        """送出役の記録で、最後にメインへ戻したあと、FFmpeg が終わって「stopped」と書いたか。"""
+        log = side.runtime_dir() / "sender.log"
+        if not log.exists():
+            return False
+        text = log.read_text(encoding="utf-8", errors="replace")
+        i = text.rfind("handing back to the main PC")
+        return i >= 0 and "livecarrier-sender: stopped" in text[i:]
+
     def start_main(self) -> Standin:
         return self.side_standin(self.main, self.main_profile, {})
 
@@ -231,6 +241,7 @@ class Run(e2e.Run):
 
         # P9 メインへ戻す
         t = self.now()
+        b_starts = self.b_rx.starts
         handed = None
         for _ in range(10):
             b.command("hand_back")
@@ -239,13 +250,24 @@ class Run(e2e.Run):
                 break
         standing = self.wait_state(b, t, lambda p: not p["active"] and p["standby"]
                                    and (p["pair"] or {}).get("kind") in ("seen", "unseen"), 30)
-        time.sleep(3)
+        # 止めるときの FFmpeg は、送り残しを送ってから終わる（Windows の CI では 3 秒ほどかかった）。
+        # 送出役が FFmpeg の終わりを見届けて「stopped」と書いたかを見る
+        stopped = self.wait_for(lambda: self.stopped_after_hand_back(self.backup), 30)
+        # 受け口 B の FFmpeg は、つながりが切れたと知って終わるときに、手元に残していたコマを書き出す
+        # （Windows の CI で 2 コマ）。それを「届いた」と数えないよう、受け口 B が立て直されてから見る
+        rx_restarted = self.wait_for(lambda: self.b_rx.starts > b_starts, 30)
+        time.sleep(1)
         quiet_from = self.now()
         time.sleep(4)
         b_quiet = self.b_rx.count_since(quiet_from) == 0
         not_told = self.wait_state(m, t, lambda p: not p["peer_took_over"], 15)
+        # 戻したあと、窓が始め直しを頼まない（引き継いだ送出は窓が送りたいものではない）
+        resent = sum("Resent" in x for x in b.since(t))
         self.step("P9 the backup hands back, stops sending and stands by again",
-                  bool(handed and standing and not_told) and b_quiet, seconds=round(self.now() - t, 1))
+                  bool(handed and standing and stopped and rx_restarted and not_told) and b_quiet and resent == 0,
+                  seconds=round(self.now() - t, 1), standing=bool(standing), ffmpeg_ended=bool(stopped),
+                  receiver_b_ended=bool(rx_restarted),
+                  main_not_told=bool(not_told), b_quiet=b_quiet, start_resent=resent)
 
         # P11 片付け（P10 は送出役が記録を書き終えてから、最後に見る）
         t = self.now()
