@@ -6,6 +6,8 @@ target/
 node_modules/
 dist/
 src-tauri/gen/
+# 撮影・リリースの準備・長時間の試験が書く作業用の置き場（scripts/、CI）
+build/
 *.log
 .DS_Store
 
