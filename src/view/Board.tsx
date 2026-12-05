@@ -65,6 +65,8 @@ export type Handlers = {
   open(): void;
   /** 新しい現場を作る（L9）。 */
   make(): void;
+  /** 戻りの映像の警報を「確認しました」（#16）。 */
+  acknowledge(): void;
   /** 本番の記録を開く（L7、#13）。 */
   record(): void;
 };
@@ -99,6 +101,7 @@ export function Board({
   returnPicture: ReturnPicture;
 }) {
   const ys = rowCenters(s.rows.length);
+  const alarm = returnPicture.alarm;
   const onAir = s.top.kind === "on_air";
   // 予備の方式に切り替えたあとは、いま使っている方式の名前で出す（#44）
   const compress = s.compressing.kind === "switched" ? { kind: "chosen" as const, label: ENCODER_LABEL[s.compressing.to] } : s.compress;
@@ -109,12 +112,19 @@ export function Board({
   const tight = !calm && s.checks.length > 4;
   return (
     <div className="relative select-none" style={{ width: STAGE_W, height: STAGE_H }} lang={lang}>
-      <TopBar venue={s.venue} small={words.topSmall(s.top)} big={words.topBig(s.top)}>
+      <TopBar venue={s.venue} small={words.topSmall(s.top)} big={words.topBig(s.top)} alarm={alarm === null ? null : words.alarm(alarm)}>
         <AwakeMark awake={s.awake} held={words.awakeHeld} failed={words.awakeFailed} />
-        <RecordButton label={recordLabel} onPress={on.record} />
-        {editable && <LockButton open={false} label={ew.editVenue} onPress={on.edit} />}
-        {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
-        {s.action === "locked" && <LockButton open={false} filled label={words.lockedNote} onPress={on.locked} />}
+        {alarm !== null ? (
+          // 警報のあいだは「確認しました」だけを出す（見本 L5）。押すまで帯は消えない
+          <PillButton label={words.alarmSeen} primary onPress={on.acknowledge} />
+        ) : (
+          <>
+            <RecordButton label={recordLabel} onPress={on.record} />
+            {editable && <LockButton open={false} label={ew.editVenue} onPress={on.edit} />}
+            {s.action === "start_all" && <PillButton label={words.startAll} primary onPress={on.startAll} />}
+            {s.action === "locked" && <LockButton open={false} filled label={words.lockedNote} onPress={on.locked} />}
+          </>
+        )}
       </TopBar>
 
       <Caption
@@ -197,11 +207,14 @@ export function TopBar({
   venue,
   small,
   big,
+  alarm = null,
   children,
 }: {
   venue: string | null;
   small: string;
   big: string;
+  /** 警報の1文（#16、見本 L5）。現場の名前の右に赤で出す。 */
+  alarm?: string | null;
   children?: ReactNode;
 }) {
   return (
@@ -211,11 +224,16 @@ export function TopBar({
         Livecarrier
       </span>
       {venue !== null && (
-        <span className="ml-3 max-w-[420px] truncate text-[15px] text-mute" title={venue}>
+        <span className={`ml-3 truncate text-[15px] text-mute ${alarm === null ? "max-w-[420px]" : "max-w-[180px] shrink-0"}`} title={venue}>
           {venue}
         </span>
       )}
-      <div className="ml-auto flex items-center gap-3">
+      {alarm !== null && (
+        <span role="alert" className="ml-4 line-clamp-2 min-w-0 flex-1 text-[15px] leading-[19px] text-red" title={alarm}>
+          {alarm}
+        </span>
+      )}
+      <div className="ml-auto flex shrink-0 items-center gap-3 pl-4">
         {small !== "" && <span className="mt-2 whitespace-nowrap text-[14px] text-mute">{small}</span>}
         <span className="whitespace-nowrap font-condensed text-[34px] font-semibold leading-[44px] tabular-nums tracking-[-0.2px]">
           {big}

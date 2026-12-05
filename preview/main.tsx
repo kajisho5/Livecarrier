@@ -427,6 +427,45 @@ const EDIT_SCENES: Record<string, () => EditScene> = {
     v.outputs[0].url = "srt://ingest.example.invalid:9000?latency=2000000&maxbw=1000000000&a=very-long-option-value";
     return { v, input: FOUND, first: { kind: "output", id: "main" }, key: false };
   },
+  // 監視の設定（#16、設計書 8.4）
+  monitor: () => ({ v: venueFile("Sample Venue A"), input: FOUND, first: { kind: "monitor" } }),
+  monitor_chosen: () => {
+    const v = venueFile("Sample Venue A");
+    v.outputs[2].return_url = "srt://return.example.invalid:9000";
+    v.monitor = { ...v.monitor, watch: "tube", alarm_sound: false, silence_sec: 5 };
+    return { v, input: FOUND, first: { kind: "monitor" } };
+  },
+  // 選んだ配信先に戻りのURLがない：ほかに替えず、そう出す
+  monitor_cannot: () => {
+    const v = venueFile("Sample Venue A");
+    v.monitor = { ...v.monitor, watch: "backup" };
+    return { v, input: FOUND, first: { kind: "monitor" } };
+  },
+  monitor_problems: () => {
+    const v = venueFile("Sample Venue A");
+    v.monitor = { ...v.monitor, silence_sec: 0, freeze_sec: "1.5", audio_target_lufs: "-2x" };
+    return {
+      v,
+      input: FOUND,
+      first: { kind: "monitor" },
+      problems: [
+        { path: "monitor.silence_sec", kind: { kind: "not_positive" } },
+        { path: "monitor.freeze_sec", kind: { kind: "wrong_type", expected: "integer" } },
+        { path: "monitor.audio_target_lufs", kind: { kind: "wrong_type", expected: "number" } },
+      ],
+    };
+  },
+  monitor_worst: () => {
+    const v = venueFile("サンプル会場A 定例配信 2026 年 12 月 4 日 夜の部 第二部 とても長い現場の名前");
+    for (let i = 0; i < 8; i++) {
+      v.outputs.push({ ...v.outputs[3], id: `dest-${i + 1}`, key_ref: `dest-${i + 1}`, label: `Example Live メイン配信 長い名前の配信先 その${i + 2}` });
+    }
+    v.outputs[1].label = "W".repeat(60);
+    v.outputs[1].enabled = false;
+    v.outputs[1].return_url = "srt://return.example.invalid:9000";
+    v.monitor = { silence_sec: 4_294_967_295, freeze_sec: 4_294_967_295, black_sec: 4_294_967_295, audio_target_lufs: -23.5, alarm_sound: true, watch: "backup" };
+    return { v, input: FOUND, first: { kind: "monitor" } };
+  },
 };
 
 // ---- 本番の記録（L7）。日本時間 8:30:00 に始め、いまは 9:42:48（見本と同じ）。
@@ -595,15 +634,15 @@ if (sceneName in RECORD_SCENES) {
   const ret = q.get("return");
   const returnPicture: ReturnPicture =
     s.top.kind !== "on_air" && s.top.kind !== "stopping"
-      ? { state: "off", url: null, findings: [] }
+      ? { state: "off", url: null, findings: [], alarm: null, sound: false }
       : ret === "starting" || ret === "stopped"
-        ? { state: ret, url: null, findings: [] }
+        ? { state: ret, url: null, findings: [], alarm: null, sound: false }
         : ret === "waiting"
-          ? { state: "watching", url: null, findings: [] }
+          ? { state: "watching", url: null, findings: [], alarm: null, sound: false }
           : ret === "not_receiving"
-            ? { state: "watching", url: null, findings: [{ kind: "not_receiving", seconds: 48 }] }
+            ? { state: "watching", url: null, findings: [{ kind: "not_receiving", seconds: 48 }], alarm: null, sound: false }
             : ret === "frozen"
-              ? { state: "watching", url: outSample, findings: [{ kind: "frozen", seconds: 12 }] }
+              ? { state: "watching", url: outSample, findings: [{ kind: "frozen", seconds: 12 }], alarm: null, sound: false }
               : ret === "worst"
                 ? {
                     state: "watching",
@@ -613,9 +652,30 @@ if (sceneName in RECORD_SCENES) {
                       { kind: "black", seconds: 3599 },
                       { kind: "one_side_silent", side: "right", seconds: 86399 },
                     ],
+                    alarm: null,
+                    sound: false,
                   }
-                : { state: "watching", url: outSample, findings: [] };
-  const notice = q.get("notice") === "1" ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } }) : null;
+                : { state: "watching", url: outSample, findings: [], alarm: null, sound: false };
+  // 上の帯の警報（#16）。?alarm=frozen|ended|worst
+  const alarmQ = q.get("alarm");
+  const since = new Date(2026, 11, 5, 9, 41).getTime();
+  if (alarmQ === "frozen") returnPicture.alarm = { kind: "frozen", label: "Example Live", since_ms: since, seconds: 12, ongoing: true };
+  if (alarmQ === "ended") returnPicture.alarm = { kind: "black", label: "Example Live", since_ms: since, seconds: 37, ongoing: false };
+  if (alarmQ === "worst")
+    returnPicture.alarm = {
+      kind: "one_side_silent",
+      side: "right",
+      label: "Example Live メイン配信 長い名前の配信先 その2",
+      since_ms: since,
+      seconds: 86399,
+      ongoing: true,
+    };
+  const notice =
+    q.get("notice") === "1"
+      ? WORDS[lang].order({ kind: "refused", reason: { kind: "key_missing" } })
+      : q.get("sound") === "blocked"
+        ? WORDS[lang].alarmSoundBlocked
+        : null;
   const opening: Opening =
     q.get("opening") === "1"
       ? {
@@ -640,7 +700,7 @@ if (sceneName in RECORD_SCENES) {
         ew={ew}
         notice={notice}
         opening={opening}
-        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop }}
+        on={{ startAll: noop, locked: noop, start: noop, stop: pressed, edit: noop, open: noop, make: noop, record: noop, acknowledge: noop }}
         recordLabel={RECORD_WORDS[lang].open}
         picture={picture}
         returnPicture={returnPicture}

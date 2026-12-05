@@ -80,6 +80,7 @@ export function NumberField({
   unit,
   problem,
   lang,
+  decimal = false,
   onChange,
 }: {
   label: string;
@@ -87,6 +88,8 @@ export function NumberField({
   unit?: string;
   problem: string | null;
   lang: string;
+  /** 負の数と小数も数として持つ（音量の目標の -23.5 など）。 */
+  decimal?: boolean;
   onChange(v: number | string): void;
 }) {
   const id = useId();
@@ -98,7 +101,7 @@ export function NumberField({
         <input
           id={id}
           className="h-full min-w-0 flex-1 bg-transparent tabular-nums outline-none"
-          inputMode="numeric"
+          inputMode={decimal ? "decimal" : "numeric"}
           value={shown}
           spellCheck={false}
           autoComplete="off"
@@ -108,7 +111,7 @@ export function NumberField({
           onChange={(e) => {
             const t = e.target.value;
             // 数字だけなら数として持つ。ほかは打ったまま中核に渡し、使えるかは中核が決める
-            onChange(/^\d{1,15}$/.test(t) ? Number(t) : t);
+            onChange((decimal ? /^-?\d{1,6}(\.\d{1,3})?$/ : /^\d{1,15}$/).test(t) ? Number(t) : t);
           }}
         />
         {unit !== undefined && <span className="ml-2 shrink-0 text-[13px] text-mute">{unit}</span>}

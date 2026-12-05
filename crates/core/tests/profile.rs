@@ -556,3 +556,43 @@ fn every_problem_is_listed_not_just_the_first() {
         ]
     );
 }
+
+/// 戻りを見る配信先（#16）。書かなくてよく、書くなら書いてある配信先の id。
+#[test]
+fn the_output_to_watch() {
+    // 書いていない見本は今までどおり読め、書き戻しても増えない
+    let p = profile::read(&design_sample()).unwrap();
+    assert_eq!(p.monitor.watch, None);
+    let written: Value = serde_json::from_str(&profile::write(&p)).unwrap();
+    assert!(written["monitor"].get("watch").is_none());
+
+    // 書いてある配信先なら読め、書き戻しても同じ
+    let mut v = sample_value();
+    v["monitor"]["watch"] = json!("backup");
+    let p = profile::read(&v.to_string()).unwrap();
+    assert_eq!(p.monitor.watch.as_deref(), Some("backup"));
+    assert_eq!(profile::read(&profile::write(&p)).unwrap(), p);
+
+    // null は書いていないのと同じ
+    let mut v = sample_value();
+    v["monitor"]["watch"] = Value::Null;
+    assert_eq!(profile::read(&v.to_string()).unwrap().monitor.watch, None);
+
+    assert_eq!(
+        problems_after(|v| v["monitor"]["watch"] = json!("nowhere")),
+        vec![problem("monitor.watch", ProblemKind::NoSuchOutput)]
+    );
+    assert_eq!(
+        problems_after(|v| v["monitor"]["watch"] = json!(" ")),
+        vec![problem("monitor.watch", ProblemKind::Empty)]
+    );
+    assert_eq!(
+        problems_after(|v| v["monitor"]["watch"] = json!(1)),
+        vec![problem(
+            "monitor.watch",
+            ProblemKind::WrongType {
+                expected: Expected::StringOrNull
+            }
+        )]
+    );
+}

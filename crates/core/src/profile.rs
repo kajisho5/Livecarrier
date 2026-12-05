@@ -256,6 +256,10 @@ pub struct Monitor {
     #[serde(serialize_with = "whole_as_integer")]
     pub audio_target_lufs: f64,
     pub alarm_sound: bool,
+    /// 戻りを見る配信先の `id`（#16）。書いていなければ、使う配信先のうち戻りの URL がある最初のもの。
+    /// 選んだ配信先を使わない・戻りの URL がないときは、ほかの配信先に替えずに「未設定」とする（[`crate::detect::target`]）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watch: Option<String>,
 }
 
 /// 小数のない数は整数で書く（`-24` を `-24.0` に書き換えない）。
@@ -306,6 +310,8 @@ pub enum ProblemKind {
     BadFps,
     /// 配信先の `id` がほかの配信先と同じ。
     DuplicateId,
+    /// どの配信先の `id` でもない（`monitor.watch`）。
+    NoSuchOutput,
     /// URL の形になっていない。
     BadUrl,
     /// URL の頭が `protocol` と食い違う。
@@ -687,6 +693,13 @@ impl Reader {
         let monitor = self
             .required(&f, "monitor")
             .and_then(|(p, v)| self.monitor(&p, v));
+        // 戻りを見る配信先は、書いてある配信先のどれか
+        if let (Some(outputs), Some(Monitor { watch: Some(id), .. })) = (&outputs, &monitor) {
+            if !outputs.iter().any(|o| &o.id == id) {
+                self.problem("monitor.watch", ProblemKind::NoSuchOutput);
+                return None;
+            }
+        }
         Some(Profile {
             name: name?,
             role: role?,
@@ -880,6 +893,7 @@ impl Reader {
                 "black_sec",
                 "audio_target_lufs",
                 "alarm_sound",
+                "watch",
             ],
         )?;
         let silence_sec = self.positive(&f, "silence_sec");
@@ -887,12 +901,26 @@ impl Reader {
         let black_sec = self.positive(&f, "black_sec");
         let audio_target_lufs = self.number(&f, "audio_target_lufs");
         let alarm_sound = self.boolean(&f, "alarm_sound");
+        // 書いていなくてよい。書くなら空でない文字列か null
+        let watch = match f.get("watch") {
+            None | Some(Json::Null) => Some(None),
+            Some(Json::String(s)) if !s.trim().is_empty() => Some(Some(s.clone())),
+            Some(Json::String(_)) => {
+                self.problem(join(path, "watch"), ProblemKind::Empty);
+                None
+            }
+            Some(_) => {
+                self.wrong(join(path, "watch"), Expected::StringOrNull);
+                None
+            }
+        };
         Some(Monitor {
             silence_sec: silence_sec?,
             freeze_sec: freeze_sec?,
             black_sec: black_sec?,
             audio_target_lufs: audio_target_lufs?,
             alarm_sound: alarm_sound?,
+            watch: watch?,
         })
     }
 }

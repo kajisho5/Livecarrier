@@ -1,7 +1,7 @@
 // 画面の言葉（設計書 9.4）。英語を標準にし、OS の言葉が日本語なら日本語にする。
 // 日本語は見本 L8 の言い回しに合わせる。状態の判断はしない（中核が決めたものを言葉に直すだけ）。
 import { ENCODER_LABEL } from "./backend";
-import type { Check, Compress, Compressing, Detail, Finding, InputView, Key, OrderError, Protocol, ReturnView, Slot, Top } from "./backend";
+import type { Check, Compress, Compressing, Detail, Finding, InputView, Key, OrderError, Protocol, Raised, ReturnView, Slot, Top } from "./backend";
 import { EDIT_WORDS } from "./editText";
 
 export type Lang = "en" | "ja";
@@ -84,6 +84,12 @@ export type Words = {
   returnWaiting: string;
   /** 戻りの判定（#15、見本 L5 の赤い札）。重い順に並んだものをつなぐ。 */
   findings(f: Finding[]): string;
+  /** 上の帯の警報の1文（#16、見本 L5）。 */
+  alarm(r: Raised): string;
+  /** 警報を消す押す物（見本 L5）。 */
+  alarmSeen: string;
+  /** 警報音を鳴らせないとき（画面に一度も触れていないなど）。 */
+  alarmSoundBlocked: string;
   detail(d: Detail, slot: Slot | null, protocol: Protocol | null): string;
   input(i: InputView | null, c: Compress, onAir: boolean): string;
   /** 開始前の点検の1項目（見本 L3 の左下）。確かめられたものは短く、だめなものは編集の画面と同じ文で言う。 */
@@ -209,6 +215,33 @@ const EN: Words = {
       })
       .map((t, i) => (i === 0 ? t : t[0].toLowerCase() + t.slice(1)))
       .join(", "),
+  alarm: (r) => {
+    const s = r.seconds;
+    if (!r.ongoing) {
+      const what = {
+        not_receiving: "the return did not arrive",
+        frozen: "the picture did not change",
+        black: "the picture was black",
+        silent: "there was no sound",
+        one_side_silent: `the ${r.kind === "one_side_silent" ? r.side : ""} side had no sound`,
+      }[r.kind];
+      return `${r.label}: ${what} for ${s} s from ${hhmm(r.since_ms)}.`;
+    }
+    switch (r.kind) {
+      case "not_receiving":
+        return `The return from ${r.label} has not arrived for ${s} s.`;
+      case "frozen":
+        return `${r.label} is receiving, but the picture has not changed for ${s} s.`;
+      case "black":
+        return `${r.label} is receiving, but the picture has been black for ${s} s.`;
+      case "silent":
+        return `${r.label} is receiving, but there has been no sound for ${s} s.`;
+      case "one_side_silent":
+        return `${r.label} is receiving, but the ${r.side} side has had no sound for ${s} s.`;
+    }
+  },
+  alarmSeen: "I have seen this",
+  alarmSoundBlocked: "The alarm sound cannot play. Click anywhere in this window to allow it.",
   detail: (d, slot, protocol) => {
     switch (d.kind) {
       case "about":
@@ -348,6 +381,34 @@ const JA: Words = {
         }
       })
       .join("、"),
+  alarm: (r) => {
+    const s = r.seconds;
+    const side = r.kind === "one_side_silent" ? (r.side === "left" ? "左" : "右") : "";
+    if (!r.ongoing) {
+      const what = {
+        not_receiving: "戻りが届きませんでした",
+        frozen: "映像が変わりませんでした",
+        black: "映像が真っ黒でした",
+        silent: "音がありませんでした",
+        one_side_silent: `${side}の音がありませんでした`,
+      }[r.kind];
+      return `${r.label}：${hhmm(r.since_ms)} から ${s} 秒、${what}。`;
+    }
+    switch (r.kind) {
+      case "not_receiving":
+        return `${r.label} の戻りが ${s} 秒届いていません。`;
+      case "frozen":
+        return `${r.label} は受け取れていますが、映像が ${s} 秒変わっていません。`;
+      case "black":
+        return `${r.label} は受け取れていますが、映像が ${s} 秒真っ黒です。`;
+      case "silent":
+        return `${r.label} は受け取れていますが、${s} 秒音がありません。`;
+      case "one_side_silent":
+        return `${r.label} は受け取れていますが、${side}の音が ${s} 秒ありません。`;
+    }
+  },
+  alarmSeen: "確認しました",
+  alarmSoundBlocked: "警報音を鳴らせません。この画面のどこかを一度押すと鳴らせるようになります。",
   detail: (d, slot, protocol) => {
     switch (d.kind) {
       case "about":

@@ -33,6 +33,10 @@ const SHOTS = [
   ["L2", "en", "return=frozen"], ["L2", "ja", "return=frozen"], ["L2", "en", "return=worst"], ["L2", "ja", "return=worst"],
   ["L2", "en", "return=not_receiving"], ["L2", "ja", "return=not_receiving"], ["L2", "ja", "return=waiting"],
   ["L2", "en", "return=starting"], ["L2", "ja", "return=stopped"], ["no_return", "ja"],
+  ["L2", "en", "return=frozen&alarm=frozen"], ["L2", "ja", "return=frozen&alarm=frozen"], ["L2", "en", "alarm=ended"], ["L2", "ja", "alarm=ended"],
+  ["L2", "en", "return=worst&alarm=worst"], ["L2", "ja", "return=worst&alarm=worst&sound=blocked"],
+  ["monitor", "en"], ["monitor", "ja"], ["monitor_chosen", "en"], ["monitor_chosen", "ja"], ["monitor_cannot", "en"], ["monitor_cannot", "ja"],
+  ["monitor_problems", "en"], ["monitor_problems", "ja"], ["monitor_worst", "en"], ["monitor_worst", "ja"],
   ["L7", "en"], ["L7", "ja"], ["L7_done", "en"], ["L7_done", "ja"], ["L7_empty", "en"], ["L7_worst", "en"], ["L7_worst", "ja"],
 ];
 
@@ -73,7 +77,7 @@ for (const [scene, lang, extra] of SHOTS) {
     return [...spill, ...overlap, ...outside];
   });
   problems += found.length;
-  const file = join(out, `${scene}-${lang}${extra ? "-" + extra.replace(/=1$/, "").replace("=", "_") : ""}.png`);
+  const file = join(out, `${scene}-${lang}${extra ? "-" + extra.replace(/=1$/, "").replace(/=/g, "_").replace(/&/g, "-") : ""}.png`);
   await page.screenshot({ path: file });
   console.log(`${file}${found.length ? "\n  " + found.join("\n  ") : ""}`);
 }
