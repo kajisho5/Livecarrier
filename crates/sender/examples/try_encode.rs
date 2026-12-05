@@ -21,7 +21,7 @@ fn main() {
     let [ffmpeg, encoder, size, fps, bitrate] = a.as_slice() else {
         usage()
     };
-    let Some(encoder) = VideoEncoder::from_ffmpeg_name(encoder) else {
+    let Some(encoder) = VideoEncoder::from_id(encoder) else {
         usage()
     };
     let Some((width, height)) = size.split_once('x') else {
@@ -83,9 +83,9 @@ fn main() {
         .map_or("null".to_owned(), |v| v.to_string());
     println!(
         "trial: {{\"encoder\":\"{}\",\"size\":\"{size}\",\"fps\":\"{}\",\"bitrate_kbps\":{bitrate_kbps},\"outcome\":{},\"ffmpeg_speed\":{last_speed}}}",
-        encoder.ffmpeg_name(),
+        encoder.id(),
         a[3],
-        encode(&tried.outcome)
+        encode(&tried.outcome).trim_end()
     );
     if matches!(tried.outcome, Outcome::Unknown { .. }) {
         std::process::exit(1);

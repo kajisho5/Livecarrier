@@ -271,6 +271,23 @@ pub enum Say {
         quality: String,
         why: crate::trial::Why,
     },
+    /// 予備の方式（#44）の試し圧縮をしている最中。`label` は部品の名前。
+    FallbackTrialRunning {
+        label: &'static str,
+        quality: String,
+    },
+    /// 予備の方式が実時間に間に合わない。圧縮が失敗し続けても切り替えない。
+    FallbackTooSlow {
+        label: &'static str,
+        quality: String,
+        hundredths: u32,
+    },
+    /// 予備の方式が間に合うか確かめられなかった。圧縮が失敗し続けても切り替えない。
+    FallbackUnknown {
+        label: &'static str,
+        quality: String,
+        why: crate::trial::Why,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

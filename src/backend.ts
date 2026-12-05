@@ -64,6 +64,31 @@ export type Compress =
   | { kind: "none_works" }
   | { kind: "unknown" };
 
+/** 映像の圧縮の方式の id（中核の `VideoEncoder` の serde 名）。 */
+export type EncoderId =
+  | "h264_nvenc"
+  | "h264_qsv"
+  | "h264_amf"
+  | "h264_mf"
+  | "h264_videotoolbox"
+  | "h264_videotoolbox_sw";
+
+/** 送っているあいだの圧縮の様子（#44、中核の `fallback::Compressing`）。 */
+/** 方式の id を画面に出す名前にする（中核の `VideoEncoder::label` と同じ）。 */
+export const ENCODER_LABEL: Record<EncoderId, string> = {
+  h264_nvenc: "NVENC",
+  h264_qsv: "Quick Sync",
+  h264_amf: "AMF",
+  h264_mf: "Media Foundation",
+  h264_videotoolbox: "VideoToolbox",
+  h264_videotoolbox_sw: "VideoToolbox (CPU)",
+};
+
+export type Compressing =
+  | { kind: "as_started" }
+  | { kind: "switched"; from: EncoderId; to: EncoderId; at_ms: number }
+  | { kind: "failing_no_fallback"; encoder: EncoderId };
+
 export type InputView = {
   video_device: string | null;
   audio_device: string | null;
@@ -86,6 +111,8 @@ export type Screen = {
   rows: Row[];
   /** スリープを防げているか（#12）。送っているあいだだけ off 以外。 */
   awake: "off" | "held" | "failed";
+  /** 圧縮の方式を切り替えたか・失敗し続けているか（#44）。送っていないときは as_started。 */
+  compressing: Compressing;
   /** 開始前の点検（#12、見本 L3 の左下）。送っていないときで、現場ファイルを開いているときだけ入る。 */
   checks: Check[];
 };
@@ -197,7 +224,10 @@ export type Say =
   | { kind: "trial_running"; quality: string }
   | { kind: "trial_kept"; quality: string; hundredths: number }
   | { kind: "trial_too_slow"; quality: string; hundredths: number }
-  | { kind: "trial_unknown"; quality: string; why: TrialWhy };
+  | { kind: "trial_unknown"; quality: string; why: TrialWhy }
+  | { kind: "fallback_trial_running"; label: string; quality: string }
+  | { kind: "fallback_too_slow"; label: string; quality: string; hundredths: number }
+  | { kind: "fallback_unknown"; label: string; quality: string; why: TrialWhy };
 
 /** 試し圧縮で確かめられなかった理由（#36、`crates/core/src/trial.rs`）。 */
 export type TrialWhy = "not_run" | "failed" | "too_short";
@@ -294,7 +324,9 @@ export type What =
   | { kind: "capture_restarting" }
   | { kind: "capture_back" }
   | { kind: "capture_failed" }
-  | { kind: "sender_gap" };
+  | { kind: "sender_gap" }
+  | { kind: "encoder_switched"; from: EncoderId; to: EncoderId }
+  | { kind: "encoder_failing"; encoder: EncoderId };
 
 export type Tone = "done" | "attention" | "retrying" | "failed";
 

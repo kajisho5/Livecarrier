@@ -7,13 +7,15 @@
 //!   送出役から窓へは載せない。答えは「入っている・入っていない」だけ。現場ファイルはキーを持たない（#5）
 //! - 1行の長さには上限（[`MAX_LINE`]）を設ける
 
+use crate::args::VideoEncoder;
 use crate::check::Picked;
+pub use crate::fallback::Compressing;
 use crate::redact::StreamKey;
 use crate::state::{CaptureState, Failure, State};
 use serde::{Deserialize, Serialize};
 
 /// やりとりの決まりのバージョン。窓と送出役で違えば、窓は送出役を使わない。
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// 1行の長さの上限（バイト）。現場ファイルが入る大きさにする。
 pub const MAX_LINE: usize = 1 << 20;
@@ -27,9 +29,12 @@ pub enum Request {
     /// 送出を始める。`profile` は現場ファイルの中身、`encoder` は FFmpeg での圧縮の部品の名前。
     /// `devices` は機器を使うときに FFmpeg に渡す識別（窓が開始前の点検で決めたもの。#57）。テスト信号なら `None`。
     /// `outputs` は始める配信先の `id`（「使う」になっているもの）。空なら取り込み・圧縮だけを始める。
+    /// `fallback` は、圧縮が失敗し続けたときに切り替えてよい予備の方式（窓が開始前の試し圧縮で間に合うと確かめたもの。#44）。
+    /// 名前は [`crate::args::VideoEncoder::id`]。なければ `None`（切り替えずに警報を出す）。
     Start {
         profile: String,
         encoder: String,
+        fallback: Option<VideoEncoder>,
         devices: Option<Picked>,
         outputs: Vec<String>,
     },
@@ -184,6 +189,8 @@ pub struct Status {
     pub destinations: Vec<DestinationView>,
     /// PC をスリープさせないようにできているか（#12、設計書 7.5）。
     pub awake: Awake,
+    /// 圧縮の様子：予備の方式に切り替えたか、失敗し続けているか（#44）。送っていないときは「始めたまま」。
+    pub compressing: Compressing,
 }
 
 /// スリープを防ぐ頼みの様子。
@@ -205,8 +212,10 @@ pub struct Session {
     pub profile_name: String,
     /// 現場ファイルの中身。
     pub profile: String,
-    /// FFmpeg での圧縮の部品の名前。
+    /// いま使っている圧縮の部品の名前（[`crate::args::VideoEncoder::id`]）。予備の方式に切り替えたあとは予備の名前。
     pub encoder: String,
+    /// まだ切り替えていない予備の方式（[`Request::Start`] の `fallback`）。切り替えたあとは `None`。
+    pub fallback: Option<VideoEncoder>,
     /// FFmpeg に渡す機器の識別（[`Request::Start`] の `devices`）。送出役が立ち上げ直したときに、同じ機器で送り直すため。
     pub devices: Option<Picked>,
     /// 送っていたい配信先の `id`（利用者が始めて、まだ止めていないもの）。

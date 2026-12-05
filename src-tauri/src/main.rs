@@ -74,6 +74,8 @@ struct Tried {
     input: Input,
     video: Video,
     state: trial::State,
+    /// 予備の方式の試し圧縮（#44）。試していなければ `None`。
+    fallback: Option<(VideoEncoder, trial::State)>,
 }
 
 /// 送出中に窓を閉じる・終了するときに確かめる文（#12）。
@@ -140,6 +142,8 @@ enum Order {
     Start {
         outputs: Vec<String>,
         devices: Option<Picked>,
+        /// 試し圧縮に通った予備の方式（#44）。
+        fallback: Option<VideoEncoder>,
     },
     /// 送出の最中に、配信先を1つ始める。
     StartOutput(String),
@@ -843,12 +847,22 @@ fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
         })
         .flatten();
     // 試し圧縮の行は、いまの現場の入力と画質で試したものだけを出す
-    let trial = venue.as_ref().and_then(|v| {
-        lock(&shared.trial)
-            .as_ref()
-            .filter(|t| t.input == v.input && t.video == v.video)
-            .map(|t| trial::check(t.state, &v.video))
-    });
+    let trial: Vec<edit::Check> = venue
+        .as_ref()
+        .and_then(|v| {
+            lock(&shared.trial)
+                .as_ref()
+                .filter(|t| t.input == v.input && t.video == v.video)
+                .map(|t| {
+                    std::iter::once(trial::check(t.state, &v.video))
+                        .chain(
+                            t.fallback
+                                .and_then(|(e, s)| trial::fallback_check(e, s, &v.video)),
+                        )
+                        .collect()
+                })
+        })
+        .unwrap_or_default();
     screen::decide(&Facts {
         sender: status.as_ref(),
         venue: venue.as_ref(),
@@ -857,7 +871,7 @@ fn screen(shared: tauri::State<'_, Arc<Shared>>) -> Screen {
         devices: devices.as_ref(),
         ffmpeg: &ffmpeg,
         canary: canary.as_ref(),
-        trial: trial.as_ref(),
+        trial: &trial,
     })
 }
 
@@ -877,8 +891,16 @@ async fn order(shared: &Arc<Shared>, order: Order) -> Result<(), OrderError> {
 #[tauri::command]
 async fn start_all(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), OrderError> {
     let shared = Arc::clone(&shared);
-    let (outputs, devices) = prepare(&shared, None).await?;
-    order(&shared, Order::Start { outputs, devices }).await
+    let (outputs, devices, fallback) = prepare(&shared, None).await?;
+    order(
+        &shared,
+        Order::Start {
+            outputs,
+            devices,
+            fallback,
+        },
+    )
+    .await
 }
 
 /// 配信先を1つ始める。送っていなければ、開始前の点検を通ったときだけ、その配信先だけで送出を始める。
@@ -894,8 +916,16 @@ async fn start_output(
     if sending {
         return order(&shared, Order::StartOutput(output_id)).await;
     }
-    let (outputs, devices) = prepare(&shared, Some(output_id)).await?;
-    order(&shared, Order::Start { outputs, devices }).await
+    let (outputs, devices, fallback) = prepare(&shared, Some(output_id)).await?;
+    order(
+        &shared,
+        Order::Start {
+            outputs,
+            devices,
+            fallback,
+        },
+    )
+    .await
 }
 
 /// 開始前の点検（#12）。機器の一覧を取り直し、FFmpeg の指紋を確かめ直してから、中核の `check::pre_start` で決める。
@@ -903,7 +933,7 @@ async fn start_output(
 async fn prepare(
     shared: &Arc<Shared>,
     only: Option<String>,
-) -> Result<(Vec<String>, Option<Picked>), OrderError> {
+) -> Result<(Vec<String>, Option<Picked>, Option<VideoEncoder>), OrderError> {
     let shared = Arc::clone(shared);
     tauri::async_runtime::spawn_blocking(move || {
         let _one = shared.listing.try_lock().map_err(|_| OrderError::Busy)?;
@@ -942,11 +972,14 @@ async fn prepare(
         let Pick::Chosen(encoder) = pick else {
             return Err(OrderError::NoEncoder);
         };
-        if try_encoding(&shared, &venue, encoder, pre.picked.as_ref()) {
-            Ok((outputs, pre.picked))
-        } else {
-            Err(OrderError::NotReady)
+        if !try_encoding(&shared, &venue, encoder, pre.picked.as_ref()) {
+            return Err(OrderError::NotReady);
         }
+        // 予備の方式も試す（#44）。間に合うと確かめたときだけ送出役に渡す。通らなくても送出は始める
+        let fallback = encoder
+            .fallback()
+            .filter(|&f| try_fallback(&shared, &venue, f, pre.picked.as_ref()));
+        Ok((outputs, pre.picked, fallback))
     })
     .await
     .map_err(|_| OrderError::NoSender)?
@@ -965,9 +998,40 @@ fn try_encoding(
             input: venue.input.clone(),
             video: venue.video.clone(),
             state,
+            fallback: None,
         });
     };
     set(trial::State::Running);
+    let outcome = run_trial(shared, venue, encoder, picked);
+    set(trial::State::Done(outcome));
+    matches!(outcome, trial::Outcome::Kept { .. })
+}
+
+/// 予備の方式の試し圧縮をして、結果を画面の点検に出す（#44）。実時間で圧縮できたときだけ `true`。
+fn try_fallback(
+    shared: &Shared,
+    venue: &Profile,
+    encoder: VideoEncoder,
+    picked: Option<&Picked>,
+) -> bool {
+    let set = |state| {
+        if let Some(t) = lock(&shared.trial).as_mut() {
+            t.fallback = Some((encoder, state));
+        }
+    };
+    set(trial::State::Running);
+    let outcome = run_trial(shared, venue, encoder, picked);
+    set(trial::State::Done(outcome));
+    matches!(outcome, trial::Outcome::Kept { .. })
+}
+
+/// 同梱の FFmpeg で試し圧縮をして、記録に残す。
+fn run_trial(
+    shared: &Shared,
+    venue: &Profile,
+    encoder: VideoEncoder,
+    picked: Option<&Picked>,
+) -> trial::Outcome {
     let outcome = match beside_this_exe(FFMPEG_EXE) {
         Ok(ffmpeg) => {
             let tried = livecarrier_sender::trial::run(&ffmpeg, venue, encoder, picked);
@@ -988,11 +1052,10 @@ fn try_encoding(
         &format!(
             "tried encoding {} with {}: {outcome:?}",
             trial::quality(&venue.video),
-            encoder.ffmpeg_name()
+            encoder.id()
         ),
     );
-    set(trial::State::Done(outcome));
-    matches!(outcome, trial::Outcome::Kept { .. })
+    outcome
 }
 
 /// 送出の最中に、配信先を1つ止める（画面では 1 秒の長押し）。
@@ -1031,7 +1094,11 @@ fn carry_out(
                 reason: Refusal::AlreadySending,
             })
         }
-        Order::Start { outputs, devices } => {
+        Order::Start {
+            outputs,
+            devices,
+            fallback,
+        } => {
             // 機器の一覧を取っている・圧縮の部品を試しているあいだは始めない（設計書 10.2）
             let _idle = shared.listing.try_lock().map_err(|_| OrderError::Busy)?;
             let venue = lock(&shared.venue).clone().ok_or(OrderError::NoVenue)?;
@@ -1041,6 +1108,7 @@ fn carry_out(
             supervisor.start(
                 profile::write(&venue),
                 encoder_name(encoder),
+                *fallback,
                 devices.clone(),
                 outputs.clone(),
             )
@@ -1054,7 +1122,7 @@ fn carry_out(
 }
 
 fn encoder_name(e: VideoEncoder) -> String {
-    e.ffmpeg_name().to_owned()
+    e.id().to_owned()
 }
 
 /// このPCで使う圧縮の部品を試して選ぶ（設計書 5.3）。送出役が何も送っていないと答えたときだけ、1回だけ試す。

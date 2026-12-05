@@ -13,6 +13,7 @@ use crate::check::Picked;
 use crate::devices::DeviceId;
 use crate::profile::{Input, Output, Profile, Protocol};
 use crate::redact::{percent_encode, CommandLine, StreamKey};
+use serde::{Deserialize, Serialize};
 
 /// 受け渡しの UDP の宛先。PC の外へは出さない。
 pub const HANDOFF_HOST: &str = "127.0.0.1";
@@ -43,13 +44,22 @@ impl Os {
 }
 
 /// 映像の圧縮の部品（設計書 5.3）。どれを使うかは開始前の点検で決める（#12）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// やりとりと記録では [`VideoEncoder::id`] と同じ名前で書く。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VideoEncoder {
+    #[serde(rename = "h264_nvenc")]
     Nvenc,
+    #[serde(rename = "h264_qsv")]
     Qsv,
+    #[serde(rename = "h264_amf")]
     Amf,
+    #[serde(rename = "h264_mf")]
     MediaFoundation,
+    #[serde(rename = "h264_videotoolbox")]
     VideoToolbox,
+    /// macOS の VideoToolbox を、ハードウェアを使わずに（CPU で）動かすもの。予備の方式だけに使う（#44）。
+    #[serde(rename = "h264_videotoolbox_sw")]
+    VideoToolboxSoftware,
 }
 
 impl VideoEncoder {
@@ -59,18 +69,49 @@ impl VideoEncoder {
             Self::Qsv => "h264_qsv",
             Self::Amf => "h264_amf",
             Self::MediaFoundation => "h264_mf",
-            Self::VideoToolbox => "h264_videotoolbox",
+            Self::VideoToolbox | Self::VideoToolboxSoftware => "h264_videotoolbox",
+        }
+    }
+
+    /// 窓と送出役のやりとりと記録で使う名前。FFmpeg での名前と同じだが、
+    /// 同じ部品を CPU で動かすもの（[`Self::VideoToolboxSoftware`]）は見分けられる名前にする。
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::VideoToolboxSoftware => "h264_videotoolbox_sw",
+            other => other.ffmpeg_name(),
         }
     }
 
     /// 全部の部品。
-    pub const ALL: [VideoEncoder; 5] = [
+    pub const ALL: [VideoEncoder; 6] = [
         Self::Nvenc,
         Self::Qsv,
         Self::Amf,
         Self::MediaFoundation,
         Self::VideoToolbox,
+        Self::VideoToolboxSoftware,
     ];
+
+    /// 圧縮が失敗し続けたときに切り替える予備の方式（#44、設計書 7.7）。CPU で圧縮するもの。
+    /// - NVENC・Quick Sync・AMF → Media Foundation（FFmpeg の `h264_mf` は `hw_encoding` が既定で 0 のとき、
+    ///   ソフトウェアの部品だけを探す。FFmpeg 8.1.4 の `libavcodec/mf_utils.c` の `MFT_ENUM_FLAG_SYNCMFT`）
+    /// - VideoToolbox → 同じ部品を `-require_sw 1` で（`libavcodec/videotoolboxenc.c` は、これでハードウェアを使わない）
+    /// - Media Foundation と CPU の VideoToolbox は、すでに CPU で圧縮しているので予備はない
+    pub fn fallback(self) -> Option<Self> {
+        match self {
+            Self::Nvenc | Self::Qsv | Self::Amf => Some(Self::MediaFoundation),
+            Self::VideoToolbox => Some(Self::VideoToolboxSoftware),
+            Self::MediaFoundation | Self::VideoToolboxSoftware => None,
+        }
+    }
+
+    /// 部品に足す設定（`-c:v` のあとに置く）。
+    fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::VideoToolboxSoftware => &["-require_sw", "1"],
+            _ => &[],
+        }
+    }
 
     /// 試す順番（設計書 5.3）。上から試し、最初に使えたものを使う。
     pub fn order(os: Os) -> &'static [VideoEncoder] {
@@ -88,17 +129,18 @@ impl VideoEncoder {
             Self::Amf => "AMF",
             Self::MediaFoundation => "Media Foundation",
             Self::VideoToolbox => "VideoToolbox",
+            Self::VideoToolboxSoftware => "VideoToolbox (CPU)",
         }
     }
 
-    /// FFmpeg での名前から部品を引く。知らない名前なら `None`。
-    pub fn from_ffmpeg_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|e| e.ffmpeg_name() == name)
+    /// [`Self::id`] の名前から部品を引く。知らない名前なら `None`。
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.id() == id)
     }
 
     pub fn os(self) -> Os {
         match self {
-            Self::VideoToolbox => Os::MacOs,
+            Self::VideoToolbox | Self::VideoToolboxSoftware => Os::MacOs,
             _ => Os::Windows,
         }
     }
@@ -161,12 +203,9 @@ pub fn encoder_try(encoder: VideoEncoder) -> Vec<String> {
         ENCODER_TRY_FRAMES.to_string(),
         s("-c:v"),
         s(encoder.ffmpeg_name()),
-        s("-pix_fmt"),
-        s(PIX_FMT),
-        s("-f"),
-        s("null"),
-        s("-"),
     ]);
+    args.extend(encoder.options().iter().map(|o| s(o)));
+    args.extend([s("-pix_fmt"), s(PIX_FMT), s("-f"), s("null"), s("-")]);
     args
 }
 
@@ -291,9 +330,9 @@ fn input_and_encode(
             args.extend(["-map", "0:v", "-map", "0:a"].map(s));
         }
     }
+    args.extend([s("-c:v"), s(encoder.ffmpeg_name())]);
+    args.extend(encoder.options().iter().map(|o| s(o)));
     args.extend([
-        s("-c:v"),
-        s(encoder.ffmpeg_name()),
         s("-pix_fmt"),
         s(PIX_FMT),
         s("-b:v"),

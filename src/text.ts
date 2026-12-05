@@ -1,6 +1,7 @@
 // 画面の言葉（設計書 9.4）。英語を標準にし、OS の言葉が日本語なら日本語にする。
 // 日本語は見本 L8 の言い回しに合わせる。状態の判断はしない（中核が決めたものを言葉に直すだけ）。
-import type { Check, Compress, Detail, InputView, Key, OrderError, Protocol, ReturnView, Slot, Top } from "./backend";
+import { ENCODER_LABEL } from "./backend";
+import type { Check, Compress, Compressing, Detail, InputView, Key, OrderError, Protocol, ReturnView, Slot, Top } from "./backend";
 import { EDIT_WORDS } from "./editText";
 
 export type Lang = "en" | "ja";
@@ -37,6 +38,12 @@ export function clock(seconds: number): string {
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** 1970 年からのミリ秒を、このPCの時計の時:分にする（9:41 の形。切断の時刻とそろえる）。 */
+export function hhmm(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 export function kbpsNumber(lang: Lang, kbps: number): string {
   return kbps.toLocaleString(lang === "ja" ? "ja-JP" : "en-US");
 }
@@ -48,6 +55,8 @@ export type Words = {
   /** 送出中のスリープ防止の印の説明（held は読み上げ用、failed は画面にも出す）。 */
   awakeHeld: string;
   awakeFailed: string;
+  /** 送っているあいだに圧縮の方式を切り替えた・失敗し続けているときの1文（#44）。いつもどおりなら null。 */
+  compressing(k: Compressing): string | null;
   /** 送っている（または分からない）ときに窓を閉じる・終了するときの確かめ（#12）。 */
   closeWhileSending: { title: string; message: string; close: string; keep: string };
   /** 送出中に鍵を押したとき。 */
@@ -131,6 +140,16 @@ const EN: Words = {
   startAll: "Start all",
   awakeHeld: "This PC will not sleep while sending",
   awakeFailed: "Sleep not blocked",
+  compressing: (k) => {
+    switch (k.kind) {
+      case "as_started":
+        return null;
+      case "switched":
+        return `Encoding kept failing on ${ENCODER_LABEL[k.from]}. Switched to ${ENCODER_LABEL[k.to]} at ${hhmm(k.at_ms)}.`;
+      case "failing_no_fallback":
+        return `Encoding keeps failing on ${ENCODER_LABEL[k.encoder]}. No backup encoder to switch to. Retrying.`;
+    }
+  },
   closeWhileSending: {
     title: "Livecarrier may be sending",
     message: "Closing this window does not stop sending. To stop, hold the stop button of each destination.",
@@ -232,6 +251,16 @@ const JA: Words = {
   startAll: "すべて開始",
   awakeHeld: "送出中はこのPCをスリープさせません",
   awakeFailed: "スリープを止められません",
+  compressing: (k) => {
+    switch (k.kind) {
+      case "as_started":
+        return null;
+      case "switched":
+        return `${ENCODER_LABEL[k.from]} での圧縮が失敗し続けたので、${hhmm(k.at_ms)} に ${ENCODER_LABEL[k.to]} に切り替えました。`;
+      case "failing_no_fallback":
+        return `${ENCODER_LABEL[k.encoder]} での圧縮が失敗し続けています。切り替えられる予備の方式がなく、起動し直しています。`;
+    }
+  },
   closeWhileSending: {
     title: "送出しているかもしれません",
     message: "窓を閉じても送出は止まりません。止めるときは配信先ごとの停止を押し続けてください。",

@@ -180,12 +180,15 @@ jobs:
             ext: .exe
             py: python
             encoder: h264_mf
+            # #44：試し圧縮で確かめる方式（予備の方式も含む。Media Foundation には予備がない）
+            trial_encoders: h264_mf
           - name: macOS
             os: macos-15
             target: macos-arm64
             ext: ""
             py: python3
             encoder: h264_videotoolbox
+            trial_encoders: h264_videotoolbox h264_videotoolbox_sw
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -229,13 +232,15 @@ jobs:
         # 確かめられなかった（「分からない」）ときだけ失敗にする
         env:
           EXT: ${{ matrix.ext }}
-          ENCODER: ${{ matrix.encoder }}
+          ENCODERS: ${{ matrix.trial_encoders }}
         run: |
           mkdir -p build/sender-e2e
-          for q in "1280x720 30 3000" "1920x1080 30 6000" "1920x1080 60000/1001 6000" "1920x1080 60000/1001 9000"; do
-            set -- $q
-            echo "### $1 $2 ${3}k" | tee -a build/sender-e2e/trial.txt
-            "target/release/examples/try_encode$EXT" "target/release/ffmpeg$EXT" "$ENCODER" "$1" "$2" "$3" | tee -a build/sender-e2e/trial.txt
+          for encoder in $ENCODERS; do
+            for q in "1280x720 30 3000" "1920x1080 30 6000" "1920x1080 60000/1001 6000" "1920x1080 60000/1001 9000"; do
+              set -- $q
+              echo "### $encoder $1 $2 ${3}k" | tee -a build/sender-e2e/trial.txt
+              "target/release/examples/try_encode$EXT" "target/release/ffmpeg$EXT" "$encoder" "$1" "$2" "$3" | tee -a build/sender-e2e/trial.txt
+            done
           done
           { echo '## Trial encode'; echo '```'; grep '^trial: ' build/sender-e2e/trial.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
       - name: A changed FFmpeg is refused
@@ -269,6 +274,18 @@ jobs:
             --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
             --target ${{ matrix.target }} \
             --out build/sender-e2e
+      - name: Switch to the backup encoder when encoding keeps failing
+        # #44：Windows は NVENC（実行機に NVIDIA の GPU がないので失敗する）から Media Foundation への切り替えと、
+        # 予備がないときに切り替えず知らせること。macOS は VideoToolbox が動いているあいだ切り替えないこと
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          ${{ matrix.py }} scripts/verify/fallback_e2e.py \
+            --sender "target/release/livecarrier-sender$EXT" \
+            --standin "target/release/examples/window_standin$EXT" \
+            --receiver-ffmpeg "build/ffmpeg/ffmpeg$EXT" \
+            --target ${{ matrix.target }} \
+            --out build/fallback-e2e
       - name: Save, read and delete a stream key in the OS key store
         env:
           EXT: ${{ matrix.ext }}
@@ -293,12 +310,16 @@ jobs:
           "target/release/examples/key_check$EXT" "target/release/livecarrier-sender$EXT" key-profile.json "$ENCODER" "${app_dirs[@]}"
       - name: Summary
         if: always()
-        run: cat build/sender-e2e/summary.md >>"$GITHUB_STEP_SUMMARY" || true
+        run: |
+          cat build/sender-e2e/summary.md >>"$GITHUB_STEP_SUMMARY" || true
+          { echo; echo '### 予備の方式への切り替え（#44）'; cat build/fallback-e2e/summary.md; } >>"$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: sender-e2e-${{ matrix.target }}
-          path: build/sender-e2e
+          path: |
+            build/sender-e2e
+            build/fallback-e2e
           if-no-files-found: error
 
   mac-signed:

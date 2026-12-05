@@ -131,10 +131,10 @@ impl KeySource for TestKeys {
     }
 }
 
-/// 鍵の保管場所への頼みに答える。ほかの頼みは、そのまま返す。
+/// 鍵の保管場所への頼みに答える。ほかの頼みは、そのまま返す（頼みは大きいので箱に入れて返す）。
 ///
 /// 送出役の処理の流れ（FFmpeg の見張り）とは別に、窓とのつながりごとの処理で呼ぶ。
-pub fn answer(source: &dyn KeySource, request: Request) -> Result<Response, Request> {
+pub fn answer(source: &dyn KeySource, request: Request) -> Result<Response, Box<Request>> {
     let response = match request {
         Request::SaveKey {
             profile_name,
@@ -196,7 +196,7 @@ pub fn answer(source: &dyn KeySource, request: Request) -> Result<Response, Requ
             },
             (Err(problem), _) | (_, Err(problem)) => failed("read", &key_ref, problem),
         },
-        other => return Err(other),
+        other => return Err(Box::new(other)),
     };
     Ok(response)
 }

@@ -146,6 +146,15 @@ const TRIAL: Record<string, Check> = {
   wide: { mark: "look", say: { kind: "trial_too_slow", quality: "4320p 119.88", hundredths: 3 } },
 };
 
+/** 予備の方式の試し圧縮の行（#44）。 */
+const FALLBACK: Record<string, Check> = {
+  running: { mark: "unknown", say: { kind: "fallback_trial_running", label: "Media Foundation", quality: "1080p 59.94" } },
+  slow: { mark: "look", say: { kind: "fallback_too_slow", label: "Media Foundation", quality: "1080p 59.94", hundredths: 71 } },
+  unknown: { mark: "look", say: { kind: "fallback_unknown", label: "VideoToolbox (CPU)", quality: "1080p 59.94", why: "too_short" } },
+};
+/** 送っているあいだに予備の方式へ切り替えた時刻（架空、09:12）。 */
+const SWITCHED_AT = new Date(2026, 11, 4, 9, 12, 0).getTime();
+
 function checksWith(at: number, c: Check): Check[] {
   return OK_CHECKS.map((x, i) => (i === at ? c : x));
 }
@@ -163,6 +172,7 @@ function screen(top: Top, rows: Row[], o: Partial<Screen> = {}): Screen {
     trunk,
     rows: reach(rows, trunk),
     awake: top.kind === "on_air" ? "held" : "off",
+    compressing: { kind: "as_started" },
     checks: onAir || top.kind === "no_venue" ? [] : OK_CHECKS,
     ...o,
     ...(o.rows ? { rows: reach(o.rows, trunk) } : {}),
@@ -252,6 +262,13 @@ const SCENES: Record<string, () => Screen> = {
         CANARY.long,
       ],
     }),
+  fallback_running: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept, FALLBACK.running] }),
+  fallback_too_slow: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept, FALLBACK.slow, CANARY.clear] }),
+  fallback_unknown: () => screen({ kind: "ready" }, FOUR(["ready", "ready", "ready", "ready"]), { checks: [...OK_CHECKS, TRIAL.kept, FALLBACK.unknown] }),
+  fallback_switched: () =>
+    screen(ON_AIR, FOUR(["ok", "ok", "ok", "ok"]), { compressing: { kind: "switched", from: "h264_nvenc", to: "h264_mf", at_ms: SWITCHED_AT } }),
+  fallback_failing: () =>
+    screen(ON_AIR, FOUR(["retrying", "retrying", "idle", "idle"]), { trunk: "retrying", compressing: { kind: "failing_no_fallback", encoder: "h264_nvenc" } }),
   checks_worst: () =>
     screen({ kind: "not_ready" }, FOUR(["ready", "missing", "unknown_key", "ready"]), {
       checks: [
@@ -426,6 +443,7 @@ const tubeRow = (label: string, live: boolean): RecordRow => ({
 });
 const L7_ITEMS = (live: boolean): RecordItem[] => [
   item(at(9, 41, 7), "Sample Tube", { kind: "dropped", others_sending: true }, live ? "retrying" : "attention"),
+  item(at(9, 20, 12), null, { kind: "encoder_switched", from: "h264_nvenc", to: "h264_mf" }, "attention"),
   item(at(9, 16, 40), "Sample Tube", { kind: "back", tries: 3 }, "done", 132),
   item(at(9, 14, 28), "Sample Tube", { kind: "dropped", others_sending: false }, "attention"),
   item(at(8, 30, 2), "Example Live B", { kind: "started" }, "done"),
@@ -478,6 +496,7 @@ const RECORD_SCENES: Record<string, () => { reply: RecordReply; live: boolean }>
     }
     items.unshift(item(at(9, 41, 0), null, { kind: "sender_gap" }, "attention", 125));
     items.unshift(item(at(9, 42, 0), null, { kind: "capture_failed" }, "failed"));
+    items.unshift(item(at(9, 43, 0), null, { kind: "encoder_failing", encoder: "h264_videotoolbox_sw" }, "failed"));
     return {
       live: true,
       reply: {

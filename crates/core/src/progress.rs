@@ -116,6 +116,30 @@ fn classify_with<'a>(stderr_lines: impl IntoIterator<Item = &'a str>, signs: &[&
     Exit::Other
 }
 
+/// 圧縮の部品が失敗したときに FFmpeg が書く文（FFmpeg 8.1.4 の `fftools/ffmpeg_enc.c`）。
+/// 行の頭には、部品の名前を含む場所（`[vost#0:0/h264_nvenc @ …]`、`[enc:h264_nvenc @ …]`）が付く。
+pub const ENCODER_FAILED_SIGNS: &[&str] = &[
+    "Encoding hardware device setup failed",
+    "Error while opening encoder",
+    "Error submitting video frame to the encoder",
+    "video encoding failed",
+    "Could not open encoder before EOF",
+    "Error receiving a frame for encoding",
+    "Error encoding a frame",
+];
+
+/// 取り込み・圧縮の処理の標準エラーの行から、映像の圧縮の部品が失敗して終わったと確かに分かるか（#44）。
+/// 部品の名前（`ffmpeg_name`）を含み、[`ENCODER_FAILED_SIGNS`] のどれかがある行があるときだけ `true`。
+/// 機器が抜けた・開けないなど、ほかの理由で終わったときは `false`（予備の方式に切り替えても直らないため）。
+pub fn encoder_failed<'a>(
+    stderr_lines: impl IntoIterator<Item = &'a str>,
+    ffmpeg_name: &str,
+) -> bool {
+    stderr_lines.into_iter().any(|line| {
+        line.contains(ffmpeg_name) && ENCODER_FAILED_SIGNS.iter().any(|s| line.contains(s))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +152,28 @@ mod tests {
             Exit::AuthRejected
         );
         assert_eq!(classify_with(lines, &[]), Exit::Other);
+    }
+
+    #[test]
+    fn an_encoder_failure_is_told_apart_from_a_lost_device() {
+        let nvenc = [
+            "[h264_nvenc @ 0000020a] Cannot load nvcuda.dll",
+            "[vost#0:0/h264_nvenc @ 0000020b] Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height.",
+            "Conversion failed!",
+        ];
+        assert!(encoder_failed(nvenc, "h264_nvenc"));
+        // 別の部品の名前では見分けない
+        assert!(!encoder_failed(nvenc, "h264_mf"));
+        // 機器が抜けた（圧縮の部品の失敗ではない）
+        let device = [
+            "[dshow @ 0000020c] real-time buffer [Delta Capture 4K] [video input] too full or near too full",
+            "[in#0/dshow @ 0000020d] Error during demuxing: I/O error",
+        ];
+        assert!(!encoder_failed(device, "h264_nvenc"));
+        // 音声の圧縮の失敗は、映像の部品の失敗としない
+        let audio = ["[aost#0:1/aac @ 0000020e] Error submitting audio frame to the encoder"];
+        assert!(!encoder_failed(audio, "h264_nvenc"));
+        let running = ["[vost#0:0/h264_videotoolbox @ 0x1] Error encoding a frame: Generic error in an external library"];
+        assert!(encoder_failed(running, "h264_videotoolbox"));
     }
 }

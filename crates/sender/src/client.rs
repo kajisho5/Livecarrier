@@ -4,6 +4,7 @@
 
 use crate::paths;
 use crate::transport::{self, Conn};
+use livecarrier_core::args::VideoEncoder;
 use livecarrier_core::check::Picked;
 use livecarrier_core::ipc::{
     decode, encode, Refusal, Request, Response, Session, Status, PROTOCOL,
@@ -282,6 +283,7 @@ impl Supervisor {
             .request(Request::Start {
                 profile: session.profile.clone(),
                 encoder: session.encoder.clone(),
+                fallback: session.fallback,
                 devices: session.devices.clone(),
                 outputs: session.outputs.clone(),
             })
@@ -311,11 +313,12 @@ impl Supervisor {
         self.ask(Request::StopOutput { output_id })
     }
 
-    /// 利用者が始めた。`outputs` は始める配信先の `id`。
+    /// 利用者が始めた。`outputs` は始める配信先の `id`。`fallback` は試し圧縮に通った予備の方式（#44）。
     pub fn start(
         &mut self,
         profile: String,
         encoder: String,
+        fallback: Option<VideoEncoder>,
         devices: Option<Picked>,
         outputs: Vec<String>,
     ) -> io::Result<Response> {
@@ -333,6 +336,7 @@ impl Supervisor {
             profile_name,
             profile,
             encoder,
+            fallback,
             devices,
             outputs,
         };

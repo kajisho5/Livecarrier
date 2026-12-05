@@ -186,7 +186,7 @@ fn serve(mut conn: Conn, events: mpsc::Sender<Event>, key_source: &dyn keys::Key
                 }
                 continue;
             }
-            Err(other) => other,
+            Err(other) => *other,
         };
         let (reply, answer) = mpsc::channel();
         if events.send(Event::Request { request, reply }).is_err() {

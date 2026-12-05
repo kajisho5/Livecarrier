@@ -38,6 +38,8 @@ pub struct Screen {
     pub rows: Vec<Row>,
     /// スリープを防げているか（#12）。送っているあいだだけ `Off` 以外になる。
     pub awake: Awake,
+    /// 圧縮を予備の方式に切り替えたか、失敗し続けているか（#44）。送っていないときは「始めたまま」。
+    pub compressing: crate::fallback::Compressing,
     /// 開始前の点検（#12。見本 L3 の左下）。送っていないときで、現場ファイルを開いているときだけ出す。
     /// 同じPCに Livecanary の結果があれば最後に1行足す（#22）。その行は「始められる」に使わない。
     pub checks: Vec<Check>,
@@ -292,9 +294,9 @@ pub struct Facts<'a> {
     pub ffmpeg: &'a Fingerprint,
     /// 同じPCの Livecanary の結果の1行（#22）。入っていなければ `None`。点検に出すだけで、「始められる」には使わない。
     pub canary: Option<&'a Check>,
-    /// 開始前の試し圧縮の1行（#36）。いまの現場の入力と画質でまだ試していなければ `None`。
+    /// 開始前の試し圧縮の行（#36）と、予備の方式の試し圧縮の行（#44）。いまの現場の入力と画質でまだ試していなければ空。
     /// 試すのは「始める」を押したとき（窓が行う）。ここでは並びに出すだけ。
-    pub trial: Option<&'a Check>,
+    pub trial: &'a [Check],
 }
 
 /// 画面に出すものを決める。
@@ -384,11 +386,12 @@ fn idle(f: &Facts, top: Top, sender_known: bool) -> Screen {
         trunk: Line::Idle,
         rows,
         awake: Awake::Off,
+        compressing: crate::fallback::Compressing::AsStarted,
         checks: pre
             .map(|r| {
                 r.checks
                     .into_iter()
-                    .chain(f.trial.cloned())
+                    .chain(f.trial.iter().cloned())
                     .chain(f.canary.cloned())
                     .collect()
             })
@@ -401,7 +404,7 @@ fn sending(status: &Status, f: &Facts) -> Screen {
     let session = status.session.as_ref();
     let profile = session.and_then(|s| profile::read(&s.profile).ok());
     let encoder = session
-        .and_then(|s| VideoEncoder::from_ffmpeg_name(&s.encoder))
+        .and_then(|s| VideoEncoder::from_id(&s.encoder))
         .map_or(f.encoder, Pick::Chosen);
     let top = match (session, status.on_air_sec) {
         (Some(_), Some(seconds)) => Top::OnAir { seconds },
@@ -440,6 +443,7 @@ fn sending(status: &Status, f: &Facts) -> Screen {
         trunk,
         rows,
         awake: status.awake,
+        compressing: status.compressing,
         checks: Vec::new(),
     }
 }
@@ -598,6 +602,7 @@ mod tests {
             capture: CaptureView::Stopped,
             destinations: Vec::new(),
             awake: Awake::Off,
+            compressing: crate::fallback::Compressing::AsStarted,
         }
     }
 
@@ -620,6 +625,7 @@ mod tests {
                 profile_name: "サンプル会場A".into(),
                 profile: PROFILE.into(),
                 encoder: "h264_nvenc".into(),
+                fallback: None,
                 devices: None,
                 outputs: vec!["a".into(), "b".into(), "c".into()],
             }),
@@ -627,6 +633,7 @@ mod tests {
             capture: CaptureView::Running,
             destinations: dests,
             awake: Awake::Held,
+            compressing: crate::fallback::Compressing::AsStarted,
         }
     }
 
@@ -642,7 +649,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.top, Top::Unknown);
         assert_eq!(s.action, None);
@@ -670,7 +677,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary,
-            trial: None,
+            trial: &[],
         };
         let without = decide(&facts(None));
         let with = decide(&facts(Some(&alert)));
@@ -703,7 +710,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: Some(&canary),
-            trial: Some(&slow),
+            trial: std::slice::from_ref(&slow),
         });
         assert_eq!(s.checks.len(), 6);
         assert_eq!(s.checks[4], slow);
@@ -722,7 +729,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.top, Top::NoVenue);
         assert_eq!(s.action, None);
@@ -743,7 +750,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.top, Top::Ready);
         assert_eq!(s.action, Some(ScreenAction::StartAll));
@@ -771,7 +778,7 @@ mod tests {
                 devices: Some(&FOUND),
                 ffmpeg: &Fingerprint::Matched,
                 canary: None,
-                trial: None,
+                trial: &[],
             });
             assert_eq!(s.top, Top::NotReady);
             assert_eq!(s.compress, pick.into());
@@ -794,7 +801,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.top, Top::NotReady);
         assert_eq!(s.action, None);
@@ -837,7 +844,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.top, Top::OnAir { seconds: 4368 });
         assert_eq!(s.action, Some(ScreenAction::Locked));
@@ -877,7 +884,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.rows[0].mark, Mark::Ok);
         assert_eq!(s.rows[1].mark, Mark::Retrying);
@@ -914,7 +921,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.rows[0].detail, Detail::KeyRejected);
         assert_eq!(s.rows[1].detail, Detail::CouldNotStart);
@@ -943,7 +950,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.trunk, Line::Retrying);
         assert_eq!(s.rows[0].reach, Line::Retrying);
@@ -963,7 +970,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(s.top, Top::Stopping);
         assert_eq!(s.action, None);
@@ -984,7 +991,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         assert_eq!(idle.awake, Awake::Off);
         for said in [Awake::Held, Awake::Failed] {
@@ -998,7 +1005,7 @@ mod tests {
                 devices: Some(&FOUND),
                 ffmpeg: &Fingerprint::Matched,
                 canary: None,
-                trial: None,
+                trial: &[],
             });
             assert_eq!(s.awake, said);
         }
@@ -1042,7 +1049,7 @@ mod tests {
             devices: Some(&FOUND),
             ffmpeg: &Fingerprint::Matched,
             canary: None,
-            trial: None,
+            trial: &[],
         });
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["top"]["kind"], "ready");
