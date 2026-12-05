@@ -1,0 +1,295 @@
+Input #0, mpegts, from 'srt://127.0.0.1:23500':
+  Duration: N/A, start: 1.400000, bitrate: N/A
+  Program 1 
+    Metadata:
+      service_name    : Service01
+      service_provider: FFmpeg
+  Stream #0:0[0x100]: Video: h264 (Constrained Baseline) ([27][0][0][0] / 0x001B), yuv420p(progressive), 640x360 [SAR 1:1 DAR 16:9], 30 fps, 30 tbr, 90k tbn
+  Stream #0:1[0x101]: Audio: aac (LC) ([15][0][0][0] / 0x000F), 48000 Hz, stereo, fltp, 4 kb/s
+Stream mapping:
+  Stream #0:0 (h264) -> fps:default (graph 0)
+  fps:default (graph 0) -> Stream #0:0 (mjpeg)
+  metadata:default (graph 0) -> Stream #1:0 (wrapped_avframe)
+  Stream #0:1 -> #2:0 (aac (native) -> pcm_s16le (native))
+[swscaler @ 0x0] deprecated pixel format used, make sure you did set range correctly
+[Parsed_metadata_6 @ 0x0] frame:0    pts:0       pts_time:0
+[Parsed_metadata_6 @ 0x0] lavfi.black_start=0
+Output #1, null, to 'pipe:':
+  Metadata:
+    encoder         : Lavf60.16.100
+  Stream #1:0: Video: wrapped_avframe, yuvj420p(pc, progressive), 480x270 [SAR 1:1 DAR 16:9], q=2-31, 200 kb/s, 5 fps, 5 tbn
+    Metadata:
+      encoder         : Lavc60.31.102 wrapped_avframe
+[Parsed_ametadata_2 @ 0x0] frame:0    pts:0       pts_time:0
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:0    pts:0       pts_time:0
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+Output #2, null, to 'pipe:':
+  Metadata:
+    encoder         : Lavf60.16.100
+  Stream #2:0: Audio: pcm_s16le, 48000 Hz, stereo, s16, 1536 kb/s
+    Metadata:
+      encoder         : Lavc60.31.102 pcm_s16le
+[Parsed_ametadata_2 @ 0x0] frame:1    pts:4800    pts_time:0.1
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:1    pts:4800    pts_time:0.1
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:2    pts:9600    pts_time:0.2
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:2    pts:9600    pts_time:0.2
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:3    pts:14400   pts_time:0.3
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:3    pts:14400   pts_time:0.3
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:4    pts:19200   pts_time:0.4
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:4    pts:19200   pts_time:0.4
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:5    pts:24000   pts_time:0.5
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:5    pts:24000   pts_time:0.5
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:6    pts:28800   pts_time:0.6
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:6    pts:28800   pts_time:0.6
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+Output #0, image2pipe, to 'pipe:1':
+  Metadata:
+    encoder         : Lavf60.16.100
+  Stream #0:0: Video: mjpeg, yuvj420p(pc, progressive), 480x270 [SAR 1:1 DAR 16:9], q=2-31, 200 kb/s, 1 fps, 1 tbn
+    Metadata:
+      encoder         : Lavc60.31.102 mjpeg
+    Side data:
+      cpb: bitrate max/min/avg: 0/0/200000 buffer size: 0 vbv_delay: N/A
+[Parsed_ametadata_2 @ 0x0] frame:7    pts:33600   pts_time:0.7
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:7    pts:33600   pts_time:0.7
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:8    pts:38400   pts_time:0.8
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:8    pts:38400   pts_time:0.8
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:9    pts:43200   pts_time:0.9
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:9    pts:43200   pts_time:0.9
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[freezedetect @ 0x0] lavfi.freezedetect.freeze_start: 0
+[Parsed_ametadata_2 @ 0x0] frame:10   pts:48000   pts_time:1
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:10   pts:48000   pts_time:1
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:11   pts:52800   pts_time:1.1
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:11   pts:52800   pts_time:1.1
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:12   pts:57600   pts_time:1.2
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:12   pts:57600   pts_time:1.2
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:13   pts:62400   pts_time:1.3
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:13   pts:62400   pts_time:1.3
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:14   pts:67200   pts_time:1.4
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:14   pts:67200   pts_time:1.4
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:15   pts:72000   pts_time:1.5
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:15   pts:72000   pts_time:1.5
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:16   pts:76800   pts_time:1.6
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:16   pts:76800   pts_time:1.6
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:17   pts:81600   pts_time:1.7
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:17   pts:81600   pts_time:1.7
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:18   pts:86400   pts_time:1.8
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:18   pts:86400   pts_time:1.8
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:19   pts:91200   pts_time:1.9
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:19   pts:91200   pts_time:1.9
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:20   pts:96000   pts_time:2
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:20   pts:96000   pts_time:2
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:21   pts:100800  pts_time:2.1
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:21   pts:100800  pts_time:2.1
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:22   pts:105600  pts_time:2.2
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:22   pts:105600  pts_time:2.2
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:23   pts:110400  pts_time:2.3
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:23   pts:110400  pts_time:2.3
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:24   pts:115200  pts_time:2.4
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:24   pts:115200  pts_time:2.4
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:25   pts:120000  pts_time:2.5
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:25   pts:120000  pts_time:2.5
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:26   pts:124800  pts_time:2.6
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:26   pts:124800  pts_time:2.6
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:27   pts:129600  pts_time:2.7
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:27   pts:129600  pts_time:2.7
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:28   pts:134400  pts_time:2.8
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:28   pts:134400  pts_time:2.8
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:29   pts:139200  pts_time:2.9
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:29   pts:139200  pts_time:2.9
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:30   pts:144000  pts_time:3
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:30   pts:144000  pts_time:3
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:31   pts:148800  pts_time:3.1
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:31   pts:148800  pts_time:3.1
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:32   pts:153600  pts_time:3.2
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:32   pts:153600  pts_time:3.2
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:33   pts:158400  pts_time:3.3
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:33   pts:158400  pts_time:3.3
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:34   pts:163200  pts_time:3.4
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:34   pts:163200  pts_time:3.4
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:35   pts:168000  pts_time:3.5
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:35   pts:168000  pts_time:3.5
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:36   pts:172800  pts_time:3.6
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:36   pts:172800  pts_time:3.6
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:37   pts:177600  pts_time:3.7
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:37   pts:177600  pts_time:3.7
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:38   pts:182400  pts_time:3.8
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:38   pts:182400  pts_time:3.8
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:39   pts:187200  pts_time:3.9
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:39   pts:187200  pts_time:3.9
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:40   pts:192000  pts_time:4
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:40   pts:192000  pts_time:4
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:41   pts:196800  pts_time:4.1
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:41   pts:196800  pts_time:4.1
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[Parsed_ametadata_2 @ 0x0] frame:42   pts:201600  pts_time:4.2
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:42   pts:201600  pts_time:4.2
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[in#0/mpegts @ 0x0] Error during demuxing: Input/output error
+[in#0/mpegts @ 0x0] Error retrieving a packet from demuxer: Input/output error
+[Parsed_ametadata_2 @ 0x0] frame:43   pts:206400  pts_time:4.3
+[Parsed_ametadata_2 @ 0x0] lavfi.astats.1.Peak_level=-inf
+[Parsed_ametadata_3 @ 0x0] frame:43   pts:206400  pts_time:4.3
+[Parsed_ametadata_3 @ 0x0] lavfi.astats.2.Peak_level=-inf
+[out#0/image2pipe @ 0x0] video:5kB audio:0kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: 0.000000%
+[out#1/null @ 0x0] video:11kB audio:0kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: unknown
+[out#2/null @ 0x0] video:0kB audio:825kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: unknown
+frame=    5 fps=0.0 q=5.0 Lq=-0.0 size=       5kB time=00:00:04.60 bitrate=   8.6kbits/s speed=  65x    
+[blackdetect @ 0x0] black_start:0 black_end:4.6 black_duration:4.6
+[Parsed_astats_1 @ 0x0] Channel: 1
+[Parsed_astats_1 @ 0x0] DC offset: 0.000000
+[Parsed_astats_1 @ 0x0] Min level: 0.000000
+[Parsed_astats_1 @ 0x0] Max level: 0.000000
+[Parsed_astats_1 @ 0x0] Min difference: 0.000000
+[Parsed_astats_1 @ 0x0] Max difference: 0.000000
+[Parsed_astats_1 @ 0x0] Mean difference: 0.000000
+[Parsed_astats_1 @ 0x0] RMS difference: 0.000000
+[Parsed_astats_1 @ 0x0] Peak level dB: -inf
+[Parsed_astats_1 @ 0x0] RMS level dB: -inf
+[Parsed_astats_1 @ 0x0] RMS peak dB: -inf
+[Parsed_astats_1 @ 0x0] RMS trough dB: -inf
+[Parsed_astats_1 @ 0x0] Crest factor: 1.000000
+[Parsed_astats_1 @ 0x0] Flat factor: -inf
+[Parsed_astats_1 @ 0x0] Peak count: 9600
+[Parsed_astats_1 @ 0x0] Abs Peak count: 4800
+[Parsed_astats_1 @ 0x0] Noise floor dB: -inf
+[Parsed_astats_1 @ 0x0] Noise floor count: 2401
+[Parsed_astats_1 @ 0x0] Entropy: -0.000000
+[Parsed_astats_1 @ 0x0] Bit depth: 0/0/0/0
+[Parsed_astats_1 @ 0x0] Dynamic range: -inf
+[Parsed_astats_1 @ 0x0] Zero crossings: 0
+[Parsed_astats_1 @ 0x0] Zero crossings rate: 0.000000
+[Parsed_astats_1 @ 0x0] Number of NaNs: 0
+[Parsed_astats_1 @ 0x0] Number of Infs: 0
+[Parsed_astats_1 @ 0x0] Number of denormals: 0
+[Parsed_astats_1 @ 0x0] Channel: 2
+[Parsed_astats_1 @ 0x0] DC offset: 0.000000
+[Parsed_astats_1 @ 0x0] Min level: 0.000000
+[Parsed_astats_1 @ 0x0] Max level: 0.000000
+[Parsed_astats_1 @ 0x0] Min difference: 0.000000
+[Parsed_astats_1 @ 0x0] Max difference: 0.000000
+[Parsed_astats_1 @ 0x0] Mean difference: 0.000000
+[Parsed_astats_1 @ 0x0] RMS difference: 0.000000
+[Parsed_astats_1 @ 0x0] Peak level dB: -inf
+[Parsed_astats_1 @ 0x0] RMS level dB: -inf
+[Parsed_astats_1 @ 0x0] RMS peak dB: -inf
+[Parsed_astats_1 @ 0x0] RMS trough dB: -inf
+[Parsed_astats_1 @ 0x0] Crest factor: 1.000000
+[Parsed_astats_1 @ 0x0] Flat factor: -inf
+[Parsed_astats_1 @ 0x0] Peak count: 9600
+[Parsed_astats_1 @ 0x0] Abs Peak count: 4800
+[Parsed_astats_1 @ 0x0] Noise floor dB: -inf
+[Parsed_astats_1 @ 0x0] Noise floor count: 2401
+[Parsed_astats_1 @ 0x0] Entropy: -0.000000
+[Parsed_astats_1 @ 0x0] Bit depth: 0/0/0/0
+[Parsed_astats_1 @ 0x0] Dynamic range: -inf
+[Parsed_astats_1 @ 0x0] Zero crossings: 0
+[Parsed_astats_1 @ 0x0] Zero crossings rate: 0.000000
+[Parsed_astats_1 @ 0x0] Number of NaNs: 0
+[Parsed_astats_1 @ 0x0] Number of Infs: 0
+[Parsed_astats_1 @ 0x0] Number of denormals: 0
+[Parsed_astats_1 @ 0x0] Overall
+[Parsed_astats_1 @ 0x0] DC offset: 0.000000
+[Parsed_astats_1 @ 0x0] Min level: 0.000000
+[Parsed_astats_1 @ 0x0] Max level: 0.000000
+[Parsed_astats_1 @ 0x0] Min difference: 0.000000
+[Parsed_astats_1 @ 0x0] Max difference: 0.000000
+[Parsed_astats_1 @ 0x0] Mean difference: 0.000000
+[Parsed_astats_1 @ 0x0] RMS difference: 0.000000
+[Parsed_astats_1 @ 0x0] Peak level dB: -inf
+[Parsed_astats_1 @ 0x0] RMS level dB: -inf
+[Parsed_astats_1 @ 0x0] RMS peak dB: -inf
+[Parsed_astats_1 @ 0x0] RMS trough dB: -inf
+[Parsed_astats_1 @ 0x0] Flat factor: -inf
+[Parsed_astats_1 @ 0x0] Peak count: 9600.000000
+[Parsed_astats_1 @ 0x0] Abs Peak count: 4800.000000
+[Parsed_astats_1 @ 0x0] Noise floor dB: -inf
+[Parsed_astats_1 @ 0x0] Noise floor count: 2401.000000
+[Parsed_astats_1 @ 0x0] Entropy: 0.000000
+[Parsed_astats_1 @ 0x0] Bit depth: 0/0/0/0
+[Parsed_astats_1 @ 0x0] Number of samples: 4800
+[Parsed_astats_1 @ 0x0] Number of NaNs: 0.000000
+[Parsed_astats_1 @ 0x0] Number of Infs: 0.000000
+[Parsed_astats_1 @ 0x0] Number of denormals: 0.000000
